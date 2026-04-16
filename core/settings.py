@@ -52,6 +52,8 @@ INSTALLED_APPS = [
     'rest_framework',
     'accounts',
     'countries',
+    'restaurant_app',
+    'rest_framework_simplejwt',
     
 ]
 

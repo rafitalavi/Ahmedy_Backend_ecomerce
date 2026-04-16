@@ -23,6 +23,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/auth/', include('accounts.urls')),
     path('api/countries/', include('countries.urls')),
+    path('api/restaurant/', include('restaurant_app.urls')),
     
     path('api/token/refresh/', TokenRefreshView.as_view()),
     

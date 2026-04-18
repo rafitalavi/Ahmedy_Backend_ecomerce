@@ -1,6 +1,13 @@
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework import permissions
+        
+from django.db.models import FloatField, ExpressionWrapper, F
+from django.db.models.functions import ACos, Cos, Radians, Sin
+from .models import MerchantProfile
+
+
+
 
 class IsRestaurantMerchant(permissions.BasePermission):
     """
@@ -33,3 +40,28 @@ class CustomResponseMixin:
             "message": message,
             "errors": errors
         }, status=status_code)
+        
+
+
+def get_nearby_merchants(latitude, longitude, radius_km=1.0, merchant_type='RESTAURANT'):
+    """
+    Returns a queryset of merchants within a specific radius using Haversine formula.
+    """
+    # 6371 is the Earth's radius in kilometers
+    distance_formula = ExpressionWrapper(
+        6371 * ACos(
+            Cos(Radians(latitude)) * Cos(Radians(F('latitude'))) * Cos(Radians(F('longitude')) - Radians(longitude)) + 
+            Sin(Radians(latitude)) * Sin(Radians(F('latitude')))
+        ),
+        output_field=FloatField()
+    )
+
+    return MerchantProfile.objects.filter(
+        merchant_type=merchant_type,
+        latitude__isnull=False,
+        longitude__isnull=False
+    ).annotate(
+        distance=distance_formula
+    ).filter(
+        distance__lte=radius_km
+    ).order_by('distance')

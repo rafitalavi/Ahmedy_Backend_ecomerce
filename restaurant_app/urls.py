@@ -3,7 +3,16 @@ from .views import (
     CategoryListCreateView, 
     CategoryDetailView, 
     FoodListCreateView, 
-    FoodDetailView
+    FoodDetailView,
+    NearbyRestaurantAPIView,
+    CategoryToggleActiveView,
+    FoodToggleActiveView ,
+    MerchantStoreDetailAPIView,
+    FoodDetailAPIView,
+    CategoryFoodListAPIView,
+    FoodReviewAPIView,
+    
+    
 )   
 urlpatterns = [
     # Category endpoints
@@ -13,4 +22,17 @@ urlpatterns = [
     # Food endpoints
     path('items/', FoodListCreateView.as_view(), name='food-list'),
     path('items/<uuid:pk>/', FoodDetailView.as_view(), name='food-detail'),
+    
+    # Nearby restaurants
+    path('nearby-restaurants/', NearbyRestaurantAPIView.as_view(), name='nearby-restaurants'),
+    path('restaurant-store/<uuid:merchant_id>/', MerchantStoreDetailAPIView.as_view(), name='merchant-store-detail'),
+    path('food-detail/<uuid:food_id>/', FoodDetailAPIView.as_view(), name='food-detail'),
+    
+    # Toggle active status
+    path('categories/<uuid:pk>/toggle-active/', CategoryToggleActiveView.as_view(), name='category-toggle-active'),
+    path('items/<uuid:pk>/toggle-active/', FoodToggleActiveView.as_view(), name='food-toggle-active'),
+    path('categories/<uuid:category_id>/foods/', CategoryFoodListAPIView.as_view(), name='category-food-list'),
+    
+    # Food reviews
+    path('food/<uuid:food_id>/reviews/', FoodReviewAPIView.as_view(), name='food-reviews'),
 ]

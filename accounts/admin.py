@@ -187,7 +187,7 @@ class MerchantProfileAdmin(admin.ModelAdmin):
             "fields": ("user", "get_email", "get_status", "merchant_type", "shop_name", "logo")
         }),
         ("Location", {
-            "fields": ("country", "city", "postal_code")
+            "fields": ("country", "city", "postal_code", "road_street", "house_no", "floor_no", "area_locality", "district", "latitude", "longitude")
         }),
         ("Documents", {
             "fields": ("kbis_document", "id_document", "proof_of_address", "bank_details", "siret_number")

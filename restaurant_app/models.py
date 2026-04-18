@@ -1,6 +1,9 @@
 import uuid
 from django.db import models
 from accounts.models import MerchantProfile
+from django.core.validators import MinValueValidator, MaxValueValidator
+from django.conf import settings
+
 class FoodCategory(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     merchant = models.ForeignKey(
@@ -65,3 +68,32 @@ class FoodExtraImage(models.Model):
 
     def __str__(self):
         return f"Extra image for {self.food.name}"
+    
+
+class FoodReview(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    food = models.ForeignKey(
+        Food, 
+        on_delete=models.CASCADE, 
+        related_name='reviews'
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, # Points to your Custom User model
+        on_delete=models.CASCADE,
+        related_name='food_reviews'
+    )
+    # Rating limited between 1 and 5
+    rating = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
+    comment = models.TextField(null=True, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        # One user can only review a specific food item once
+        unique_together = ('food', 'user')
+
+    def __str__(self):
+        return f"{self.rating}* by {self.user.email} for {self.food.name}"

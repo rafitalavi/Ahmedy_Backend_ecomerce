@@ -74,7 +74,7 @@ class MerchantProfile(models.Model):
     opening_time = models.TimeField(null=True, blank=True)
     closing_time = models.TimeField(null=True, blank=True)
 
-    # ✅ FIXED (FK instead of CharField)
+
     country = models.ForeignKey(
         CountryCurrency,
         on_delete=models.SET_NULL,

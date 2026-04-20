@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     'countries',
     'restaurant_app',
     'rest_framework_simplejwt',
+    'hotel_app',
     
 ]
 
@@ -119,8 +120,8 @@ REST_FRAMEWORK = {
 }
 
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
+    'ACCESS_TOKEN_LIFETIME': timedelta(days=10),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=15),
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 # Password validation
@@ -175,28 +176,89 @@ STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 MEDIA_URL = 'media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 JAZZMIN_SETTINGS = {
-    "site_title": "My Admin",
-    "site_header": "My Project Admin",
-    "site_brand": "Admin Panel",
+    # --- Branding ---
+    "site_title": "Betopia Admin",
+    "site_header": "Betopia",
+    "site_brand": "BETOPΙΑ", # Text or path to logo
+    "site_logo": None, # "images/logo.png" (Put in static folder)
+    "login_logo": None,
+    "site_logo_classes": "img-circle",
+    "welcome_sign": "Welcome back, Alavi",
+    "copyright": "Betopia Ltd",
+    "user_avatar": None, # Set to a field on your user model like 'avatar'
 
-    "welcome_sign": "Welcome to Admin Dashboard",
-
-    "topmenu_links": [
-        {"name": "Home", "url": "admin:index"},
-    ],
-
+    # --- Sidebar & Navigation ---
     "show_sidebar": True,
     "navigation_expanded": True,
+    "hide_apps": ["auth"], # Hide default auth if you use accounts.User
+    "hide_models": [],
+    
+    # Custom Links
+    "topmenu_links": [
+        {"name": "Home", "url": "admin:index", "permissions": ["auth.view_user"]},
+        {"name": "Support", "url": "https://example.com/support", "new_window": True},
+        {"model": "accounts.User"},
+    ],
 
+    # --- Icons (Font Awesome 5 Free) ---
     "icons": {
-        "accounts.User": "fas fa-user",
-        "accounts.MerchantProfile": "fas fa-store",
-        "accounts.MerchantBanner": "fas fa-image",
+        # Accounts
+        "accounts": "fas fa-users-cog",
+        "accounts.User": "fas fa-user-shield",
+        "accounts.MerchantProfile": "fas fa-viking-helmet",
+        "accounts.MerchantBanner": "fas fa-ad",
+        "accounts.DeliveryProfile": "fas fa-motorcycle",
+
+        # Hotel App
+        "hotel_app": "fas fa-hotel",
+        "hotel_app.RoomCategory": "fas fa-door-open",
+        "hotel_app.Room": "fas fa-bed",
+        "hotel_app.HotelReview": "fas fa-star-half-alt",
+
+        # Restaurant App
+        "restaurant_app": "fas fa-utensils",
+        "restaurant_app.FoodCategory": "fas fa-stream",
+        "restaurant_app.Food": "fas fa-hamburger",
+        
+        # Others
+        "countries.CountryCurrency": "fas fa-globe-americas",
     },
+    
+    # --- Layout & Behavior ---
+    "order_with_respect_to": ["accounts", "hotel_app", "restaurant_app", "countries"],
+    "show_ui_builder": True, # TURN THIS ON to test colors in real-time
+    "changeform_format": "horizontal_tabs", # Professional look for editing
+}
 
-    "default_icon_parents": "fas fa-folder",
-    "default_icon_children": "fas fa-file",
-
-    "custom_css": None,
-    "custom_js": None,
+# --- UI Tweaks (This makes it look modern) ---
+JAZZMIN_UI_TWEAKS = {
+    "navbar_small_text": False,
+    "footer_small_text": False,
+    "body_small_text": False,
+    "brand_small_text": False,
+    "brand_colour": "navbar-dark",
+    "accent": "accent-info",
+    "navbar": "navbar-dark",
+    "no_navbar_border": False,
+    "navbar_fixed": True,
+    "layout_boxed": False,
+    "footer_fixed": False,
+    "sidebar_fixed": True,
+    "sidebar": "sidebar-dark-primary", 
+    "sidebar_nav_small_text": False,
+    "sidebar_disable_expand": False,
+    "sidebar_nav_child_indent": True,
+    "sidebar_nav_compact_style": False,
+    "sidebar_nav_legacy_style": False,
+    "sidebar_nav_flat_style": False,
+    "theme": "darkly", # Use 'darkly' here
+    "dark_mode_theme": None, # Set this to None to fix the layout breaking
+    "button_classes": {
+        "primary": "btn-success",
+        "secondary": "btn-info",
+        "info": "btn-info",
+        "warning": "btn-warning",
+        "danger": "btn-danger",
+        "success": "btn-success"
+    }
 }

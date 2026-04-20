@@ -46,6 +46,8 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['role']
+    class Meta:
+        ordering = ['-created_at']
 
     def __str__(self):
         return f"{self.email} - {self.role}"
@@ -102,6 +104,8 @@ class MerchantProfile(models.Model):
     siret_number = models.CharField(max_length=100, null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['-created_at']
 
     def __str__(self):
         return f"{self.shop_name} ({self.merchant_type})"
@@ -199,6 +203,8 @@ class DeliveryProfile(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    class Meta:
+        ordering = ['-created_at']
 
     def __str__(self):
         # Fallback to email if full_name is not yet provided

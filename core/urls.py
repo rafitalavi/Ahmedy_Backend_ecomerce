@@ -24,6 +24,8 @@ urlpatterns = [
     path('api/auth/', include('accounts.urls')),
     path('api/countries/', include('countries.urls')),
     path('api/restaurant/', include('restaurant_app.urls')),
+    path('api/hotel/', include('hotel_app.urls')),
+ 
     
     path('api/token/refresh/', TokenRefreshView.as_view()),
     

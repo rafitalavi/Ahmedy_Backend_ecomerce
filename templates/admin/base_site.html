@@ -1,0 +1,65 @@
+{% extends "admin/base.html" %}
+{% load static %}
+
+{% block extrastyle %}
+{{ block.super }}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+<style>
+    /* Side Navigation Container */
+    #nav-sidebar {
+        background-color: #2c3e50 !important; /* Darker, modern navy */
+        border-right: none !important;
+    }
+
+    /* Sidebar Header (App Names) */
+    #nav-sidebar .app-label {
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        color: #bdc3c7 !important;
+        padding: 15px 20px 5px;
+        font-size: 0.75rem;
+    }
+
+    /* Table/Model Links */
+    #nav-sidebar th a, #nav-sidebar td a {
+        padding: 10px 20px !important;
+        color: #ecf0f1 !important;
+        transition: all 0.3s ease;
+        display: flex;
+        align-items: center;
+        border-radius: 4px;
+        margin: 2px 10px;
+    }
+
+    /* Hover Effects */
+    #nav-sidebar tr:hover td a, #nav-sidebar tr:hover th a {
+        background-color: #34495e !important;
+        color: #3498db !important; /* Soft Blue highlight */
+    }
+
+    /* Style for the 'selected' item */
+    #nav-sidebar tr.current-model {
+        border-left: 4px solid #3498db;
+    }
+
+    /* Icon Spacing */
+    .nav-icon {
+        margin-right: 12px;
+        width: 20px;
+        text-align: center;
+    }
+
+    /* Dashboard Link Styling */
+    #header {
+        background: #1a252f !important;
+    }
+</style>
+{% endblock %}
+
+{% block branding %}
+<h1 id="site-name"><a href="{% url 'admin:index' %}">
+    <i class="fa-solid fa-hotel nav-icon"></i> ChapPlus Admin
+</a></h1>
+{% endblock %}

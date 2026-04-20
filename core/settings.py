@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     'restaurant_app',
     'rest_framework_simplejwt',
     'hotel_app',
+    'ecommerce_app',
     
 ]
 

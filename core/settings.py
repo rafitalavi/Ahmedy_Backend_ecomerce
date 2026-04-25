@@ -56,7 +56,7 @@ INSTALLED_APPS = [
     'rest_framework_simplejwt',
     'hotel_app',
     'ecommerce_app',
-    
+    'bus_service_app',
 ]
 
 MIDDLEWARE = [

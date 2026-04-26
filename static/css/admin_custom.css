@@ -1,37 +1,69 @@
-/* Container for the Inline Food items */
+/*  */--- Sidebar Alignment Fix ---
+/* This fixes the icon shifting you see in your screenshot */
+.nav-sidebar .nav-link > .nav-icon {
+    margin-left: 0 !important;
+    width: 1.2rem !important;
+    text-align: center !important;
+    transition: margin-left .3s linear;
+}
+
+.nav-sidebar .nav-item > .nav-link {
+    display: flex !important;
+    align-items: center !important;
+}
+
+/* --- Inline Group Cards --- */
+/* Container for the Inline items */
 .inline-group {
-    border: 1px solid #eee !important;
-    border-radius: 10px !important;
+    border: 1px solid #444 !important; /* Darker border */
+    border-radius: 8px !important;
     overflow: hidden;
     margin-top: 20px !important;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+    background: #222 !important; /* Matches Darkly background */
+    box-shadow: 0 4px 15px rgba(0,0,0,0.3);
 }
 
-/* Header of the Food section */
+/* Header of the section */
 .inline-group h2 {
-    background: #417690 !important;
-    color: white !important;
+    background: #375a7f !important; /* Darkly Primary blue */
+    color: #fff !important;
     padding: 12px !important;
-    font-size: 16px !important;
+    font-size: 14px !important;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
 }
 
-/* Individual Food Card inside Category */
+/* Individual Card inside Category */
 .inline-related {
-    border-bottom: 5px solid #f8f8f8 !important;
-    background: #ffffff !important;
+    border-bottom: 2px solid #444 !important;
+    background: #2c2c2c !important; /* Slightly lighter than background */
+    padding: 15px !important;
 }
 
-/* Style for the 'Add another Food' button */
+/* --- Buttons & Tables --- */
+/* Style for the 'Add another' button */
 .add-row a {
-    background: #28a745 !important;
+    background: #00bc8c !important; /* Darkly Success green */
     color: white !important;
-    padding: 8px 15px !important;
-    border-radius: 4px !important;
-    text-decoration: none !important;
-    font-weight: bold;
+    padding: 10px 20px !important;
+    border-radius: 5px !important;
+    display: inline-block;
+    margin: 10px;
+    font-size: 13px;
 }
 
-/* Hover effect for list rows */
+.add-row a:hover {
+    background: #00efb2 !important;
+    opacity: 0.9;
+}
+
+/* Hover effect for list rows - Subtle highlight */
 .results tr:hover {
-    background-color: #f1f7ff !important;
+    background-color: rgba(55, 90, 127, 0.2) !important;
+}
+
+/* Fix for those white circle fallback icons */
+.nav-icon.far.fa-circle {
+    font-size: 0.6rem !important;
+    opacity: 0.7;
 }

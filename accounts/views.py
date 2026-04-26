@@ -488,8 +488,52 @@ class RequestPasswordResetAPIView(APIView):
         })
 
 
+class RequestPasswordResetAPIView(APIView):
+    """
+    Step 1: User enters email. 
+    If email exists, send a 6-digit OTP via email.
+    """
+    def post(self, request):
+        serializer = RequestPasswordResetSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        email = serializer.validated_data["email"]
+        user = User.objects.filter(email=email).first()
+
+        # Security Tip: Even if user doesn't exist, you might want to return 200 
+        # to prevent email enumeration. But for internal apps, 404 is fine.
+        if not user:
+            return Response({"detail": "User with this email not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        code = generate_verification_code()
+        
+        # Save to cache/DB (using your utility)
+        save_reset_data(email, {"code": code})
+        send_reset_email(email, code)
+
+        return Response({"detail": "Password reset code sent to your email."}, status=status.HTTP_200_OK)
+  
+class VerifyResetCodeAPIView(APIView):
+    """
+    Step 2: Verify the OTP sent to the user's email.
+    """
+    def post(self, request):
+        serializer = VerifyResetCodeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        email = serializer.validated_data["email"]
+        code = serializer.validated_data["code"]
+
+        reset_data = get_reset_data(email)
+
+        if not reset_data or reset_data.get("code") != code:
+            return Response({"detail": "Invalid or expired reset code."}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({"detail": "Code verified. You may now reset your password."}, status=status.HTTP_200_OK)
 class ResetPasswordAPIView(APIView):
-    
+    """
+    Step 3: Provide the code again and the new password to finalize reset.
+    """
     def post(self, request):
         serializer = ResetPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -498,35 +542,23 @@ class ResetPasswordAPIView(APIView):
         code = serializer.validated_data["code"]
         new_password = serializer.validated_data["new_password"]
 
-        # 🔥 VERIFY CODE
-        data = get_reset_data(email)
+        reset_data = get_reset_data(email)
 
-        if not data or data.get("code") != code:
-            return Response(
-                {"detail": "Invalid or expired code"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        if not reset_data or reset_data.get("code") != code:
+            return Response({"detail": "Invalid or expired code."}, status=status.HTTP_400_BAD_REQUEST)
 
-        # GET USER
         user = User.objects.filter(email=email).first()
         if not user:
-            return Response(
-                {"detail": "User not found"},
-                status=status.HTTP_404_NOT_FOUND
-            )
+            return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        #  RESET PASSWORD
-        user.password = make_password(new_password)
+        # 🔹 Better approach: set_password handles hashing automatically
+        user.set_password(new_password)
         user.save()
 
-        #  DELETE OTP
+        # Clean up the OTP session
         delete_reset_data(email)
 
-        return Response({
-            "detail": "Password reset successful"
-        })
-  
-  
+        return Response({"detail": "Password has been reset successfully."}, status=status.HTTP_200_OK)
 from .serializers import ChangePasswordSerializer
 
 class ChangePasswordAPIView(APIView):

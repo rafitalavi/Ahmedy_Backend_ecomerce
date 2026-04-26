@@ -12,6 +12,9 @@ from .views import (
     ChangePasswordAPIView,
     MyProfileAPIView,
     EditProfileAPIView,
+    RequestPasswordResetAPIView,
+    VerifyResetCodeAPIView,
+   ResetPasswordAPIView
     
 )
 
@@ -28,4 +31,7 @@ urlpatterns = [
     path("change-password/", ChangePasswordAPIView.as_view(), name="change-password"),
     path("profile/me/", MyProfileAPIView.as_view(), name="my_profile"),
     path("profile/edit/", EditProfileAPIView.as_view(), name="edit_profile"),
+    path("password-reset/request/", RequestPasswordResetAPIView.as_view(), name="request-password-reset"),
+    path("password-reset/verify/", VerifyResetCodeAPIView.as_view(), name="verify-reset-code"),
+    path("password-reset/confirm/", ResetPasswordAPIView.as_view(), name="reset-password"),
 ]

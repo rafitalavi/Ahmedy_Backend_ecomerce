@@ -29,3 +29,5 @@ class CommissionConfig(models.Model):
 
     def __str__(self):
         return f"{self.target} - {self.value} ({self.fee_type})"
+    
+    

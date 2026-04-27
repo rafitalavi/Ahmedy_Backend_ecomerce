@@ -57,6 +57,7 @@ INSTALLED_APPS = [
     'hotel_app',
     'ecommerce_app',
     'bus_service_app',
+    'site_comission',
 ]
 
 MIDDLEWARE = [
@@ -177,14 +178,14 @@ STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 MEDIA_URL = 'media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 JAZZMIN_SETTINGS = {
-    "site_title": "Betopia Admin",
-    "site_header": "Betopia",
-    "site_brand": "BETOPΙΑ",
+    "site_title": "Admin",
+    "site_header": "Chapplus Admin",
+    "site_brand": "CHAPPLUS",
     "site_logo": None,
     "login_logo": None,
     "site_logo_classes": "img-circle",
     "welcome_sign": "Welcome back, Alavi",
-    "copyright": "Betopia Ltd",
+    "copyright": "Chapplus Ltd",
     "user_avatar": None,
 
     "show_sidebar": True,
@@ -244,7 +245,7 @@ JAZZMIN_UI_TWEAKS = {
     "sidebar_nav_compact_style": True,  # Essential for vertical alignment
     "sidebar_nav_legacy_style": False,
     "sidebar_nav_flat_style": True,
-    "theme": "darkly", 
+    "theme": "dark", 
     "dark_mode_theme": None, 
     "button_classes": {
         "primary": "btn-primary",

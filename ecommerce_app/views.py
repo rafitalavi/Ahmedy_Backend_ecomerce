@@ -31,7 +31,7 @@ class EcomMerchantBaseView(BaseAPIView):
             status_code=status.HTTP_403_FORBIDDEN
         )
 
-# --- Views ---
+
 
 class CategoryViewSet(BaseAPIView):
     def get(self, request):
@@ -45,10 +45,10 @@ class ProductStepOneAPIView(EcomMerchantBaseView):
         
         serializer = ProductCreateSerializer(data=request.data)
         if serializer.is_valid():
-            # SECURITY: Assign product to this merchant
+           
             product = serializer.save(merchant=request.user.merchant_profile)
 
-            # --- Handle Colors ---
+         
             colors_raw = request.data.get('colors', [])
             colors_data = json.loads(colors_raw) if isinstance(colors_raw, str) else colors_raw
             if isinstance(colors_data, dict): colors_data = [colors_data]
@@ -59,7 +59,7 @@ class ProductStepOneAPIView(EcomMerchantBaseView):
                     defaults={'name': c.get('name', c.get('hex_code'))}
                 )
 
-            # --- Handle Attributes ---
+            
             attrs_raw = request.data.get('attributes', [])
             attributes_data = json.loads(attrs_raw) if isinstance(attrs_raw, str) else attrs_raw
             if isinstance(attributes_data, dict): attributes_data = [attributes_data]
@@ -71,6 +71,8 @@ class ProductStepOneAPIView(EcomMerchantBaseView):
 
             return self.send_response(data={"product_id": product.id}, message="Base product created.")
         return self.send_response(data=serializer.errors, status_code=400)
+
+
 class ProductDetailAPIView(BaseAPIView):
     def get(self, request, product_id):
         user = request.user
@@ -89,6 +91,7 @@ class ProductDetailAPIView(BaseAPIView):
                 message="Product not found", 
                 status_code=status.HTTP_404_NOT_FOUND
             )
+
             
 class ProductVariantCreateAPIView(EcomMerchantBaseView):
     def post(self, request, product_id):
@@ -125,28 +128,25 @@ class ProductVariantCreateAPIView(EcomMerchantBaseView):
                 created_variants.append(variant.id)
 
         return self.send_response(data={"variant_ids": created_variants}, message="Variants saved.")
+ 
+    
 class ProductVariantDeleteAPIView(BaseAPIView):
-    """
-    Deletes a specific product variant (Option block).
-    URL: /api/ecommerce/variants/<int:variant_id>/delete/
-    """
+
     def delete(self, request, variant_id):
         user = request.user
         if not self.check_permissions(request): return self.permission_denied_response()
         
         try:
-            # 1. Find the variant
+           
             variant = ProductVariant.objects.get(id=variant_id)
             
-            # 2. Perform the delete
-            # Note: This will also delete related ProductImage records 
-            # due to the CASCADE relationship in your models.
+  
             variant.delete()
             
             return self.send_response(
                 data=None,
                 message="Variant and its associated images deleted successfully",
-                status_code=status.HTTP_200_OK # Or 204_NO_CONTENT
+                status_code=status.HTTP_200_OK 
             )
             
         except ProductVariant.DoesNotExist:
@@ -161,7 +161,7 @@ class ProductFullDetailAPIView(EcomMerchantBaseView):
     def get(self, request, product_id):
         if not self.check_permissions(request): return self.permission_denied_response()
         
-        # SECURITY: Filter by merchant
+    
         product = get_object_or_404(
             Product.objects.select_related('category').prefetch_related(
                 'attributes__values', 'variants__color', 'variants__other_attributes'
@@ -181,7 +181,7 @@ class ProductEditAPIView(EcomMerchantBaseView):
         
         if serializer.is_valid():
             product = serializer.save()
-            # ... (Existing Color/Attribute update logic is fine, it uses the 'product' instance we verified)
+           
             return self.send_response(data={"product_id": product.id}, message="Updated successfully.")
         return self.send_response(data=serializer.errors, status_code=400)
 
@@ -197,7 +197,7 @@ class ProductsListAPIView(EcomMerchantBaseView):
     def get(self, request):
         if not self.check_permissions(request): return self.permission_denied_response()
         
-        # SECURITY: Only show THIS merchant's products
+      
         products = Product.objects.filter(merchant=request.user.merchant_profile, is_active=True)
         serializer = ProductDetailSerializer(products, many=True)
         return self.send_response(data=serializer.data)

@@ -212,7 +212,7 @@ JAZZMIN_SETTINGS = {
         "restaurant_app.FoodCategory": "fas fa-stream",
         "restaurant_app.Food": "fas fa-hamburger",
         "countries.CountryCurrency": "fas fa-globe-americas",
-        # Added Bus & Trip icons for your recent work
+       
         "bus_app": "fas fa-bus",
         "bus_app.Bus": "fas fa-bus-alt",
         "bus_app.Trip": "fas fa-route",
@@ -221,7 +221,7 @@ JAZZMIN_SETTINGS = {
     "order_with_respect_to": ["accounts", "hotel_app", "restaurant_app", "countries"],
     "show_ui_builder": False, # Set to False for the assessment to prevent layout shifting
 
-    "changeform_format": "vertical_main",
+   "changeform_format": "vertical_main",
 }
 
 JAZZMIN_UI_TWEAKS = {

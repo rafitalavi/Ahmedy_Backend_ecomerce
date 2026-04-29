@@ -41,35 +41,52 @@ class CategoryViewSet(BaseAPIView):
 
 class ProductStepOneAPIView(EcomMerchantBaseView):
     def post(self, request):
-        if not self.check_permissions(request): return self.permission_denied_response()
+        if not self.check_permissions(request): 
+            return self.permission_denied_response()
         
-        serializer = ProductCreateSerializer(data=request.data)
-        if serializer.is_valid():
-           
-            product = serializer.save(merchant=request.user.merchant_profile)
+        # 1. Get the Merchant Profile from the authenticated user
+        merchant_profile = getattr(request.user, 'merchant_profile', None)
+        
+        if not merchant_profile:
+            return self.send_response(
+                message="Only registered merchants can create products.", 
+                status_code=403
+            )
 
-         
+        serializer = ProductCreateSerializer(data=request.data)
+        
+        if serializer.is_valid():
+            # 2. Add the merchant explicitly during the save process
+            # This bypasses the need for 'merchant' to be in the Serializer fields
+            product = serializer.save(merchant=merchant_profile)
+
+            # --- Process Colors ---
             colors_raw = request.data.get('colors', [])
             colors_data = json.loads(colors_raw) if isinstance(colors_raw, str) else colors_raw
-            if isinstance(colors_data, dict): colors_data = [colors_data]
-
+            
             for c in (colors_data or []):
                 Color.objects.get_or_create(
                     hex_code=c.get('hex_code'), 
                     defaults={'name': c.get('name', c.get('hex_code'))}
                 )
 
-            
+            # --- Process Attributes ---
             attrs_raw = request.data.get('attributes', [])
             attributes_data = json.loads(attrs_raw) if isinstance(attrs_raw, str) else attrs_raw
-            if isinstance(attributes_data, dict): attributes_data = [attributes_data]
 
             for attr_data in (attributes_data or []):
-                attribute_obj = ProductAttribute.objects.create(product=product, name=attr_data.get('name'))
+                attribute_obj = ProductAttribute.objects.create(
+                    product=product, 
+                    name=attr_data.get('name')
+                )
                 for val in attr_data.get('values', []):
                     AttributeValue.objects.create(attribute=attribute_obj, value=val)
 
-            return self.send_response(data={"product_id": product.id}, message="Base product created.")
+            return self.send_response(
+                data={"product_id": product.id}, 
+                message="Base product created and linked to your merchant profile."
+            )
+            
         return self.send_response(data=serializer.errors, status_code=400)
 
 

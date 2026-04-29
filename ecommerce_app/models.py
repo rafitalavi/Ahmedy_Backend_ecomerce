@@ -1,5 +1,5 @@
 from django.db import models
-
+from accounts.models import User
 class Color(models.Model):
     name = models.CharField(max_length=50) # e.g., "Royal Blue"
     hex_code = models.CharField(max_length=7) # e.g., "#002366"
@@ -11,6 +11,7 @@ class Category(models.Model):
     def __str__(self): return self.name
     
 class Product(models.Model):
+    merchant = models.ForeignKey('accounts.MerchantProfile', related_name='products', on_delete=models.CASCADE , null=True, blank=True)
     name = models.CharField(max_length=255)
     base_price = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     category = models.ForeignKey(Category, related_name='products', on_delete=models.SET_NULL, null=True)

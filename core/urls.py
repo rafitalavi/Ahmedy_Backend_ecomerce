@@ -27,7 +27,8 @@ urlpatterns = [
     path('api/hotel/', include('hotel_app.urls')),
     path('api/ecommerce/', include('ecommerce_app.urls')),
     path('api/bus/', include('bus_service_app.urls')),
- 
+    path('api/checkout/', include('checkout.urls')),
+    path('api/address/', include('user_address.urls')),
     
     path('api/token/refresh/', TokenRefreshView.as_view()),
     

@@ -58,6 +58,9 @@ INSTALLED_APPS = [
     'ecommerce_app',
     'bus_service_app',
     'site_comission',
+    'checkout',
+    'user_address',
+    'channels',
 ]
 
 MIDDLEWARE = [
@@ -143,7 +146,16 @@ AUTH_PASSWORD_VALIDATORS = [
         'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
     },
 ]
+# core/settings.py
 
+CHANNEL_LAYERS = {
+    'default': {
+        'BACKEND': 'channels_redis.core.RedisChannelLayer',
+        'CONFIG': {
+            "hosts": [('127.0.0.1', 6379)], # Double check your Redis port!
+        },
+    },
+}
 
 # Internationalization
 # https://docs.djangoproject.com/en/6.0/topics/i18n/
@@ -214,7 +226,7 @@ JAZZMIN_SETTINGS = {
         "restaurant_app.Food": "fas fa-hamburger",
         "countries.CountryCurrency": "fas fa-globe-americas",
        
-        "bus_app": "fas fa-bus",
+        "bus_app": "fa fa-bus",
         "bus_app.Bus": "fas fa-bus-alt",
         "bus_app.Trip": "fas fa-route",
     },

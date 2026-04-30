@@ -20,7 +20,9 @@ https://docs.djangoproject.com/en/6.0/howto/deployment/asgi/
 # checkout/middleware.py
 import os
 import django
+from django.conf import settings
 from django.core.asgi import get_asgi_application
+from django.contrib.staticfiles.handlers import ASGIStaticFilesHandler
 
 # 1. Set the settings module first
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
@@ -33,8 +35,13 @@ from channels.routing import ProtocolTypeRouter, URLRouter
 from checkout.middleware import JWTAuthMiddleware 
 import checkout.routing
 
+http_application = get_asgi_application()
+
+if settings.DEBUG:
+    http_application = ASGIStaticFilesHandler(http_application)
+
 application = ProtocolTypeRouter({
-    "http": get_asgi_application(),
+    "http": http_application,
     "websocket": JWTAuthMiddleware(
         URLRouter(
             checkout.routing.websocket_urlpatterns

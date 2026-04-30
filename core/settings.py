@@ -29,14 +29,27 @@ def env_bool(name, default=False):
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
+# settings.py
 
+
+MPESA_CONSUMER_KEY = os.getenv('MPESA_CONSUMER_KEY') or os.getenv('DARAJA_CONSUMER_KEY')
+MPESA_CONSUMER_SECRET = os.getenv('MPESA_CONSUMER_SECRET') or os.getenv('DARAJA_CONSUMER_SECRET')
+MPESA_SHORTCODE = os.getenv('MPESA_SHORTCODE') or os.getenv('DARAJA_SHORTCODE')
+MPESA_PASSKEY = os.getenv('MPESA_PASSKEY') or os.getenv('DARAJA_PASSKEY')
+MPESA_CALLBACK_URL = os.getenv('MPESA_CALLBACK_URL', os.getenv('DARAJA_CALLBACK_URL', '')).strip()
+# Enable a local sandbox/testing mode which bypasses real Daraja STK when True
+# Use environment variable MPESA_SANDBOX (1/true/on) to control it.
+MPESA_SANDBOX = env_bool('MPESA_SANDBOX', True)
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = 'django-insecure-@8i2pj872c1wr)^d2^!!-pbuuam#+q&$@tcjxxplm6zn=3(zz6'
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = [
+    host.strip() for host in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1,fiercest-inhalingly-anjanette.ngrok-free.dev').split(',')
+    if host.strip()
+]
 
 
 # Application definition
@@ -61,6 +74,7 @@ INSTALLED_APPS = [
     'checkout',
     'user_address',
     'channels',
+    'orders',
 ]
 
 MIDDLEWARE = [
@@ -185,9 +199,9 @@ if not DEFAULT_FROM_EMAIL or DEFAULT_FROM_EMAIL == "EMAIL_HOST_USER":
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
-MEDIA_URL = 'media/'
+MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 JAZZMIN_SETTINGS = {
     "site_title": "Admin",
@@ -257,8 +271,8 @@ JAZZMIN_UI_TWEAKS = {
     "sidebar_nav_compact_style": True,  # Essential for vertical alignment
     "sidebar_nav_legacy_style": False,
     "sidebar_nav_flat_style": True,
-    "theme": "dark", 
-    "dark_mode_theme": None, 
+    "theme": "darkly", 
+    "default_theme_mode": "dark",
     "button_classes": {
         "primary": "btn-primary",
         "secondary": "btn-secondary",

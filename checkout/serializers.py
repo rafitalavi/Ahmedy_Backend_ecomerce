@@ -16,7 +16,7 @@ class CartItemSerializer(serializers.ModelSerializer):
     product_name = serializers.ReadOnlyField(source='product.name')
     thumbnail = serializers.ImageField(source='product.thumbnail', read_only=True)
     unit_price = serializers.ReadOnlyField(source='product.base_price')
-    
+    merchant_id = serializers.ReadOnlyField(source='product.merchant.id')
     # Calculated fields
     current_unit_price = serializers.SerializerMethodField()
     item_total = serializers.SerializerMethodField()
@@ -25,7 +25,7 @@ class CartItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = CartItem
         fields = [
-            'id', 'product', 'product_name', 'thumbnail', 'variant', 'color', 
+            'id', 'product', 'product_name', 'merchant_id', 'thumbnail', 'variant', 'color', 
             'quantity', 'instruction', 'unit_price', 'current_unit_price', 
             'item_total', 'variant_details'
         ]

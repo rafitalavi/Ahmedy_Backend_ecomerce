@@ -59,7 +59,7 @@ class UserAdmin(admin.ModelAdmin):
 
     fieldsets = (
         ("User Info", {
-            "fields": ("email", "role", "approval_status", "is_active")
+            "fields": ("email", "role", "approval_status", "is_active","phone_number", "full_name", "profile_picture", "country")
         }),
         ("Actions", {
             "fields": ("approval_actions",)

@@ -1,16 +1,30 @@
 from decimal import Decimal
 import json
-
+from rest_framework import status, permissions
 from django.db import transaction
-from .services import FinanceService, MpesaService
+from .services import FinanceService, MpesaService , FoodOrderService
 from .models import (
     EcommerceOrder, EcommerceOrderItem,
-    EcommerceFinancialTransaction, MpesaPayment,
+    EcommerceFinancialTransaction, MpesaPayment, ResturantMpesaPayment, BusBookingOrder,
+    BusBookingMpesaPayment,
+    BusFinancialTransaction,
+    HotelBookingOrder,
+    OrderRefund,
+    ResturantOrder,
 )
+from accounts.models import MerchantProfile
+from restaurant_app.models import Food
 from django.shortcuts import get_object_or_404
 from user_address.models import UserAddress
-from .utils import BaseAPIView
-
+from .utils import BaseAPIView ,StandardResultsSetPagination
+from .serializers import (
+    FoodCheckoutSerializer,
+    BusBookingCreateSerializer,
+    BusBookingOrderSerializer,
+    CancelOrderRefundSerializer,
+    MerchantOrderSerializer,
+    MerchantOrderDetailSerializer
+)
 class CreateOrderView(BaseAPIView):
     def post(self, request):
         user = request.user
@@ -26,44 +40,42 @@ class CreateOrderView(BaseAPIView):
         if not address_id:
             return self.send_response(success=False, message="address_id is required", status_code=400)
         
-        # Ensure the address belongs to the user and is active
+      
         address = get_object_or_404(UserAddress, id=address_id, user=user, is_active=True)
 
         merchants = {item.product.merchant for item in cart_items}
         order_results = []
 
         try:
-            # Use atomic transaction to ensure data integrity
+
             with transaction.atomic():
                 for merchant in merchants:
                     m_items = cart_items.filter(product__merchant=merchant)
                     subtotal = Decimal('0.00')
                     item_details = []
 
-                    # Calculate item totals
+                   
                     for item in m_items:
                         price = FinanceService.get_effective_price(item.product)
                         subtotal += (price * item.quantity)
                         item_details.append({'cart_item': item, 'price': price})
 
-                    # Use coordinates from the UserAddress object
                     delivery_fee = FinanceService.get_delivery_fee(
                         merchant, 
                         address.latitude, 
                         address.longitude
                     )
 
-                    # Create Order
+                   
                     order = EcommerceOrder.objects.create(
                         customer=user, 
                         merchant=merchant, 
                         subtotal=subtotal,
                         delivery_fee=delivery_fee, 
                         total_amount=subtotal + delivery_fee,
-                        shipping_address=address.full_address  # Save snapshot of address
+                        shipping_address=address.full_address  
                     )
 
-                    # Create Order Items
                     for detail in item_details:
                         EcommerceOrderItem.objects.create(
                             order=order, 
@@ -97,7 +109,8 @@ class CreateOrderView(BaseAPIView):
                         merchant_request_id=mp_res.get('MerchantRequestID'),
                         checkout_request_id=mp_res.get('CheckoutRequestID'),
                         amount=order.total_amount, 
-                        phone_number=normalized_phone
+                        phone_number=normalized_phone,
+                        raw_callback_data={"status": "PENDING_CALLBACK"}
                     )
 
                     order_results.append({
@@ -115,6 +128,223 @@ class CreateOrderView(BaseAPIView):
             # transaction.atomic() will automatically rollback database changes on error
             return self.send_response(success=False, message=str(e), status_code=500)
 
+
+class FoodOrderCreateView(BaseAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        # Use serializer for cleaner extraction and validation
+        serializer = FoodCheckoutSerializer(data=request.data, context={'request': request})
+        
+        if not serializer.is_valid():
+            return self.send_response(
+                success=False,
+                message="Validation failed.",
+                data=serializer.errors,
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        data = serializer.validated_data
+        food = Food.objects.get(id=data['food_id'])
+        address = UserAddress.objects.get(id=data['address_id'])
+
+        try:
+            # The service handles the Order, Financial Ledger, and M-Pesa STK push
+            order, mpesa_res = FoodOrderService.place_direct_order(
+                user=request.user,
+                food=food,
+                address=address,
+                quantity=data['quantity'],
+                phone_number=data['phone_number'],
+                note=data.get('note', '')
+            )
+
+            return self.send_response(
+                success=True,
+                message="Order placed. Check your phone for M-Pesa prompt.",
+                data={
+                    "order_id": order.order_id,
+                    "total": str(order.total_amount),
+                    "mpesa": mpesa_res
+                },
+                status_code=status.HTTP_201_CREATED
+            )
+
+        except Exception as e:
+            return self.send_response(
+                success=False,
+                message="Payment initiation failed.",
+                data={"detail": str(e)},
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+
+class BusBookingOrderView(BaseAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        bookings = BusBookingOrder.objects.filter(customer=request.user).select_related(
+            'trip', 'pickup_point', 'dropoff_point'
+        ).prefetch_related('booking_seats__seat').order_by('-created_at')
+        serializer = BusBookingOrderSerializer(bookings, many=True)
+        return self.send_response(success=True, message="Bus bookings retrieved", data=serializer.data)
+
+    def post(self, request):
+        serializer = BusBookingCreateSerializer(data=request.data, context={'request': request})
+        if not serializer.is_valid():
+            return self.send_response(
+                success=False,
+                message="Validation failed.",
+                data=serializer.errors,
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            booking = serializer.save()
+
+            site_commission = FinanceService.get_commission_amount('BUS', booking.total_amount)
+            owner_net = booking.total_amount - site_commission
+            if owner_net < Decimal('0.00'):
+                owner_net = Decimal('0.00')
+
+            BusFinancialTransaction.objects.create(
+                booking=booking,
+                site_commission_from_owner=site_commission,
+                total_amount=booking.total_amount,
+                owner_net_payout=owner_net,
+            )
+
+            mpesa_response = MpesaService.initiate_stk_push(
+                phone=booking.passenger_phone,
+                amount=booking.total_amount,
+                order_id=booking.booking_id,
+            )
+
+            BusBookingMpesaPayment.objects.create(
+                booking=booking,
+                merchant_request_id=mpesa_response.get('MerchantRequestID'),
+                checkout_request_id=mpesa_response.get('CheckoutRequestID'),
+                amount=booking.total_amount,
+                phone_number=MpesaService.normalize_phone(booking.passenger_phone),
+                raw_callback_data={"status": "PENDING_CALLBACK"},
+            )
+
+        response_serializer = BusBookingOrderSerializer(booking)
+        return self.send_response(
+            success=True,
+            message="Bus booking created successfully.",
+            data={
+                "booking": response_serializer.data,
+                "mpesa": mpesa_response,
+            },
+            status_code=status.HTTP_201_CREATED,
+        )
+
+
+class CancelOrderRefundView(BaseAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = CancelOrderRefundSerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.send_response(
+                success=False,
+                message="Validation failed.",
+                data=serializer.errors,
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        data = serializer.validated_data
+        order_type = data['order_type']
+        order_id = data['order_id']
+        reason = data.get('reason', '')
+
+        model_map = {
+            'ECOMMERCE': (EcommerceOrder, 'order_id', 'status', 'CANCELLED'),
+            'RESTAURANT': (ResturantOrder, 'order_id', 'status', 'CANCELLED'),
+            'BUS': (BusBookingOrder, 'booking_id', 'status', 'CANCELLED'),
+            'HOTEL': (HotelBookingOrder, 'booking_id', 'status', 'CANCELLED'),
+        }
+
+        model_class, id_field, status_field, cancelled_value = model_map[order_type]
+        order_obj = get_object_or_404(model_class, **{id_field: order_id})
+
+        if order_type in ('ECOMMERCE', 'RESTAURANT', 'HOTEL'):
+            owner_user = order_obj.merchant.user
+        else:
+            owner_user = order_obj.trip.merchant.user
+
+        is_customer = request.user == order_obj.customer
+        is_owner = request.user == owner_user
+
+        if not (is_customer or is_owner):
+            return self.send_response(
+                success=False,
+                message="You are not allowed to cancel this order.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        current_status = getattr(order_obj, status_field)
+        if current_status in ('DELIVERED', 'COMPLETED'):
+            return self.send_response(
+                success=False,
+                message="Completed orders cannot be cancelled.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        cancelled_by = OrderRefund.CancelledBy.CUSTOMER if is_customer else OrderRefund.CancelledBy.OWNER
+
+        with transaction.atomic():
+            setattr(order_obj, status_field, cancelled_value)
+            order_obj.save(update_fields=[status_field])
+
+            refund_amount = order_obj.total_amount if getattr(order_obj, 'is_paid', False) else Decimal('0.00')
+            refund_status = (
+                OrderRefund.RefundStatus.COMPLETED
+                if refund_amount > Decimal('0.00')
+                else OrderRefund.RefundStatus.NOT_REQUIRED
+            )
+
+            refund_defaults = {
+                'order_type': order_type,
+                'cancelled_by': cancelled_by,
+                'requested_by': request.user,
+                'refund_amount': refund_amount,
+                'status': refund_status,
+                'reason': reason,
+            }
+
+            filter_kwargs = {}
+            if order_type == 'ECOMMERCE':
+                filter_kwargs['ecommerce_order'] = order_obj
+            elif order_type == 'RESTAURANT':
+                filter_kwargs['resturant_order'] = order_obj
+            elif order_type == 'BUS':
+                filter_kwargs['bus_booking_order'] = order_obj
+            else:
+                filter_kwargs['hotel_booking_order'] = order_obj
+
+            refund_obj, _ = OrderRefund.objects.get_or_create(**filter_kwargs, defaults=refund_defaults)
+
+            if getattr(order_obj, 'is_paid', False) and refund_amount > Decimal('0.00'):
+                order_obj.is_paid = False
+                order_obj.save(update_fields=['is_paid'])
+
+        return self.send_response(
+            success=True,
+            message="Order cancelled and refund processed.",
+            data={
+                'order_type': order_type,
+                'order_id': order_id,
+                'cancelled_by': cancelled_by,
+                'refund_id': refund_obj.refund_id,
+                'refund_amount': str(refund_obj.refund_amount),
+                'refund_status': refund_obj.status,
+            },
+            status_code=status.HTTP_200_OK,
+        )
+
+
 class MpesaCallbackView(BaseAPIView):
     permission_classes = [] 
 
@@ -122,6 +352,14 @@ class MpesaCallbackView(BaseAPIView):
         return self.send_response(success=True, message="Mpesa callback endpoint - use POST for callbacks")
 
     def post(self, request):
+        def extract_mpesa_receipt(callback_payload):
+            callback_metadata = callback_payload.get('CallbackMetadata', {})
+            items = callback_metadata.get('Item', [])
+            for item in items:
+                if item.get('Name') == 'MpesaReceiptNumber':
+                    return item.get('Value')
+            return None
+
         try:
             data = json.loads(request.body.decode('utf-8') or '{}')
         except json.JSONDecodeError:
@@ -136,11 +374,25 @@ class MpesaCallbackView(BaseAPIView):
             stk_callback = data
         
         result_code = str(stk_callback.get('ResultCode'))
-        
+
         payment = MpesaPayment.objects.filter(
             merchant_request_id=stk_callback.get('MerchantRequestID'),
             checkout_request_id=stk_callback.get('CheckoutRequestID')
         ).first()
+
+        resturant_payment = None
+        if not payment:
+            resturant_payment = ResturantMpesaPayment.objects.filter(
+                merchant_request_id=stk_callback.get('MerchantRequestID'),
+                checkout_request_id=stk_callback.get('CheckoutRequestID')
+            ).first()
+
+        bus_booking_payment = None
+        if not payment and not resturant_payment:
+            bus_booking_payment = BusBookingMpesaPayment.objects.filter(
+                merchant_request_id=stk_callback.get('MerchantRequestID'),
+                checkout_request_id=stk_callback.get('CheckoutRequestID')
+            ).first()
 
         if payment:
             payment.raw_callback_data = stk_callback
@@ -150,13 +402,7 @@ class MpesaCallbackView(BaseAPIView):
                     return self.send_response(success=True, message="Callback already processed")
 
                 payment.is_successful = True
-                # Extract MpesaReceiptNumber from CallbackMetadata
-                callback_metadata = stk_callback.get('CallbackMetadata', {})
-                items = callback_metadata.get('Item', [])
-                for item in items:
-                    if item.get('Name') == 'MpesaReceiptNumber':
-                        payment.mpesa_receipt_number = item.get('Value')
-                        break
+                payment.mpesa_receipt_number = extract_mpesa_receipt(stk_callback)
                 payment.order.is_paid = True
                 payment.order.status = 'CONFIRMED'
                 payment.order.save()
@@ -174,4 +420,243 @@ class MpesaCallbackView(BaseAPIView):
                 payment.order.save()
             payment.save()
 
+        elif resturant_payment:
+            resturant_payment.raw_callback_data = stk_callback
+            if result_code == '0':
+                if resturant_payment.is_successful and resturant_payment.order.is_paid:
+                    resturant_payment.save(update_fields=['raw_callback_data'])
+                    return self.send_response(success=True, message="Callback already processed")
+
+                resturant_payment.is_successful = True
+                resturant_payment.mpesa_receipt_number = extract_mpesa_receipt(stk_callback)
+                resturant_payment.order.is_paid = True
+                resturant_payment.order.status = 'CONFIRMED'
+                resturant_payment.order.save()
+            else:
+                resturant_payment.is_successful = False
+                resturant_payment.order.status = 'CANCELLED'
+                resturant_payment.order.save()
+            resturant_payment.save()
+
+        elif bus_booking_payment:
+            bus_booking_payment.raw_callback_data = stk_callback
+            if result_code == '0':
+                if bus_booking_payment.is_successful and bus_booking_payment.booking.is_paid:
+                    bus_booking_payment.save(update_fields=['raw_callback_data'])
+                    return self.send_response(success=True, message="Callback already processed")
+
+                bus_booking_payment.is_successful = True
+                bus_booking_payment.mpesa_receipt_number = extract_mpesa_receipt(stk_callback)
+                bus_booking_payment.booking.is_paid = True
+                bus_booking_payment.booking.status = 'CONFIRMED'
+                bus_booking_payment.booking.save()
+            else:
+                bus_booking_payment.is_successful = False
+                bus_booking_payment.booking.status = 'CANCELLED'
+                bus_booking_payment.booking.save()
+            bus_booking_payment.save()
+
         return self.send_response(success=True, message="Callback processed")
+
+
+
+
+
+class MerchantOrderListView(BaseAPIView):
+    """
+    Returns a paginated list of orders belonging to the authenticated merchant.
+    Filters: ?status=PENDING&order_id=ORD-&is_paid=true
+    """
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = StandardResultsSetPagination
+
+    def get(self, request):
+        user = request.user
+        
+        # Ensure user is a merchant
+        if not hasattr(user, 'merchant_profile'):
+            return self.send_response(success=False, message="Merchant profile not found", status_code=403)
+
+        merchant = user.merchant_profile
+        # Filter for ecommerce orders only
+        orders = EcommerceOrder.objects.filter(merchant=merchant).order_by('-created_at')
+
+        # --- Filtering Logic ---
+        status_filter = request.query_params.get('status')
+        if status_filter:
+            orders = orders.filter(status=status_filter.upper())
+
+        order_id_filter = request.query_params.get('order_id')
+        if order_id_filter:
+            orders = orders.filter(order_id__icontains=order_id_filter)
+
+        is_paid_filter = request.query_params.get('is_paid')
+        if is_paid_filter:
+            is_paid_bool = is_paid_filter.lower() == 'true'
+            orders = orders.filter(is_paid=is_paid_bool)
+
+        # --- Pagination ---
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(orders, request)
+        
+        serializer = MerchantOrderSerializer(page, many=True)
+        
+        return self.send_response(
+            success=True, 
+            message="Orders retrieved successfully", 
+            data=paginator.get_paginated_response(serializer.data).data
+        )
+
+class MerchantOrderDetailView(BaseAPIView):
+    """
+    Retrieves full details of a specific order for the merchant.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, order_id):
+        user = request.user
+        merchant = get_object_or_404(MerchantProfile, user=user)
+        
+        # Get order and verify it belongs to this merchant
+        order = get_object_or_404(EcommerceOrder, order_id=order_id, merchant=merchant)
+        
+        serializer = MerchantOrderDetailSerializer(order)
+        return self.send_response(success=True, message="Order details retrieved", data=serializer.data)
+
+    def patch(self, request, order_id):
+        """
+        Allows merchant to update order status (e.g., Change PENDING to PROCESSING)
+        """
+        user = request.user
+        merchant = get_object_or_404(MerchantProfile, user=user)
+        order = get_object_or_404(EcommerceOrder, order_id=order_id, merchant=merchant)
+        
+        new_status = request.data.get('status')
+        if new_status in EcommerceOrder.OrderStatus.values:
+            order.status = new_status
+            order.save()
+            return self.send_response(success=True, message=f"Order status updated to {new_status}")
+        
+        return self.send_response(success=False, message="Invalid status provided", status_code=400)
+
+
+
+
+# ============ TEST CALLBACK - Remove in Production ============
+from django.views.decorators.http import require_http_methods
+from django.views.decorators.csrf import csrf_exempt
+from django.http import JsonResponse
+
+@csrf_exempt
+@require_http_methods(["GET"])
+def test_mpesa_callback(request):
+    """
+    Manual test endpoint for simulating Safaricom callbacks.
+    Usage: GET /api/orders/test-callback/?merchant_req=ID&checkout_req=ID&success=true
+    Remove this endpoint before deploying to production.
+    """
+    merchant_req = request.GET.get('merchant_req', '')
+    checkout_req = request.GET.get('checkout_req', '')
+    is_success = request.GET.get('success', 'true').lower() == 'true'
+    
+    if not merchant_req or not checkout_req:
+        return JsonResponse({'error': 'merchant_req and checkout_req required'}, status=400)
+    
+    result_code = '0' if is_success else '1'
+    
+    stk_callback = {
+        'MerchantRequestID': merchant_req,
+        'CheckoutRequestID': checkout_req,
+        'ResultCode': result_code,
+        'ResultDesc': 'The service request has been initiated successfully' if is_success else 'Rejected',
+        'CallbackMetadata': {
+            'Item': [
+                {'Name': 'Amount', 'Value': 100},
+                {'Name': 'MpesaReceiptNumber', 'Value': 'TEST123456'},
+                {'Name': 'PhoneNumber', 'Value': 254711999999},
+            ]
+        } if is_success else {}
+    }
+    
+    # Manually call callback logic
+    from .models import MpesaPayment, ResturantMpesaPayment, BusBookingMpesaPayment
+    
+    payment = MpesaPayment.objects.filter(
+        merchant_request_id=merchant_req,
+        checkout_request_id=checkout_req
+    ).first()
+    
+    resturant_payment = None
+    if not payment:
+        resturant_payment = ResturantMpesaPayment.objects.filter(
+            merchant_request_id=merchant_req,
+            checkout_request_id=checkout_req
+        ).first()
+    
+    bus_booking_payment = None
+    if not payment and not resturant_payment:
+        bus_booking_payment = BusBookingMpesaPayment.objects.filter(
+            merchant_request_id=merchant_req,
+            checkout_request_id=checkout_req
+        ).first()
+
+    response_data = {'processed': False, 'type': None}
+    
+    if payment:
+        response_data['type'] = 'ecommerce'
+        payment.raw_callback_data = stk_callback
+        if result_code == '0':
+            payment.is_successful = True
+            payment.mpesa_receipt_number = 'TEST123456'
+            payment.order.is_paid = True
+            payment.order.status = 'CONFIRMED'
+            payment.order.save()
+        else:
+            payment.is_successful = False
+            payment.order.status = 'CANCELLED'
+            payment.order.save()
+        payment.save()
+        response_data['processed'] = True
+        response_data['order_id'] = payment.order.order_id
+        response_data['status'] = payment.order.status
+    
+    elif resturant_payment:
+        response_data['type'] = 'restaurant'
+        resturant_payment.raw_callback_data = stk_callback
+        if result_code == '0':
+            resturant_payment.is_successful = True
+            resturant_payment.mpesa_receipt_number = 'TEST123456'
+            resturant_payment.order.is_paid = True
+            resturant_payment.order.status = 'CONFIRMED'
+            resturant_payment.order.save()
+        else:
+            resturant_payment.is_successful = False
+            resturant_payment.order.status = 'CANCELLED'
+            resturant_payment.order.save()
+        resturant_payment.save()
+        response_data['processed'] = True
+        response_data['order_id'] = resturant_payment.order.order_id
+        response_data['status'] = resturant_payment.order.status
+
+    elif bus_booking_payment:
+        response_data['type'] = 'bus'
+        bus_booking_payment.raw_callback_data = stk_callback
+        if result_code == '0':
+            bus_booking_payment.is_successful = True
+            bus_booking_payment.mpesa_receipt_number = 'TEST123456'
+            bus_booking_payment.booking.is_paid = True
+            bus_booking_payment.booking.status = 'CONFIRMED'
+            bus_booking_payment.booking.save()
+        else:
+            bus_booking_payment.is_successful = False
+            bus_booking_payment.booking.status = 'CANCELLED'
+            bus_booking_payment.booking.save()
+        bus_booking_payment.save()
+        response_data['processed'] = True
+        response_data['order_id'] = bus_booking_payment.booking.booking_id
+        response_data['status'] = bus_booking_payment.booking.status
+    
+    else:
+        return JsonResponse({'error': 'Payment not found'}, status=404)
+    
+    return JsonResponse(response_data)

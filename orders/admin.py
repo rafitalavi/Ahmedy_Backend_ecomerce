@@ -4,7 +4,17 @@ from .models import (
     EcommerceOrderItem, 
     EcommerceFinancialTransaction, 
     MpesaPayment, 
-    UserPayout
+    ResturantMpesaPayment,
+    UserPayout,
+    ResturantFinancialTransaction,
+    ResturantOrder,
+    ResturantOrderItem,
+    BusBookingOrder,
+    BusBookingSeatOrder,
+    BusBookingMpesaPayment,
+    BusFinancialTransaction,
+    HotelBookingOrder,
+    OrderRefund,
 )
 
 class OrderItemInline(admin.TabularInline):
@@ -65,3 +75,14 @@ class UserPayoutAdmin(admin.ModelAdmin):
 # Registering these individually just in case you need to view them separately
 admin.site.register(EcommerceFinancialTransaction)
 admin.site.register(MpesaPayment)
+admin.site.register(ResturantMpesaPayment)
+
+admin.site.register(ResturantFinancialTransaction)
+admin.site.register(ResturantOrder)
+admin.site.register(ResturantOrderItem)
+admin.site.register(BusBookingOrder)
+admin.site.register(BusBookingSeatOrder)
+admin.site.register(BusBookingMpesaPayment)
+admin.site.register(BusFinancialTransaction)
+admin.site.register(HotelBookingOrder)
+admin.site.register(OrderRefund)

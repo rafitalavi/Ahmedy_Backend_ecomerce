@@ -4,7 +4,8 @@ from django.db import models
 import uuid, string, secrets
 from django.db import models
 from django.utils.timezone import now
-
+from user_address.models import UserAddress
+from restaurant_app.models import Food
 class EcommerceOrder(models.Model):
     class OrderStatus(models.TextChoices):
         PENDING = 'PENDING', 'Pending'
@@ -60,6 +61,51 @@ class EcommerceOrderItem(models.Model):
     def __str__(self):
         variant_info = f" ({self.variant})" if self.variant else ""
         return f"{self.product.name}{variant_info} x {self.quantity}"
+
+
+class ResturantOrder(models.Model):
+    class ResturantOrderStatus(models.TextChoices):
+        PENDING = 'PENDING', 'Pending'
+        CONFIRMED = 'CONFIRMED', 'Confirmed'
+        PREPARING = 'PREPARING', 'Preparing'
+        READY = 'READY', 'Ready'
+        ON_THE_WAY = 'ON_THE_WAY', 'On the Way'
+        DELIVERED = 'DELIVERED', 'Delivered'
+        CANCELLED = 'CANCELLED', 'Cancelled'
+
+    order_id = models.CharField(max_length=20, unique=True, editable=False)
+    customer = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='resturant_orders')
+    merchant = models.ForeignKey('accounts.MerchantProfile', on_delete=models.CASCADE, related_name='resturant_orders')
+    
+    # Linked to your existing UserAddress table
+    delivery_address = models.ForeignKey(UserAddress, on_delete=models.SET_NULL, null=True)
+    
+    # Financials
+    total_amount = models.DecimalField(max_digits=10, decimal_places=2)
+    delivery_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    
+    status = models.CharField(max_length=20, choices=ResturantOrderStatus.choices, default=ResturantOrderStatus.PENDING)
+    delivery_otp = models.CharField(max_length=6, blank=True)
+    is_paid = models.BooleanField(default=False)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if not self.order_id:
+            self.order_id = f"RST-{now().strftime('%Y%m%d')}-{secrets.token_hex(2).upper()}"
+        if not self.delivery_otp:
+            self.delivery_otp = str(secrets.randbelow(899999) + 100000)
+        super().save(*args, **kwargs)
+
+class ResturantOrderItem(models.Model):
+    order = models.ForeignKey(ResturantOrder, related_name='items', on_delete=models.CASCADE)
+    food = models.ForeignKey(Food, on_delete=models.PROTECT)
+    quantity = models.PositiveIntegerField(default=1)
+    price_at_purchase = models.DecimalField(max_digits=10, decimal_places=2)
+    note = models.CharField(max_length=255, blank=True, help_text="e.g., No onions")
+
+    def __str__(self):
+        return f"{self.food.name} (x{self.quantity})"
     
 class EcommerceFinancialTransaction(models.Model):
     order = models.OneToOneField(EcommerceOrder, on_delete=models.CASCADE, related_name='ledger')
@@ -83,6 +129,21 @@ class EcommerceFinancialTransaction(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class ResturantFinancialTransaction(models.Model):  
+    order = models.OneToOneField(ResturantOrder, on_delete=models.CASCADE, related_name='ledger')
+    
+    # 1. Platform Cut (Site Charge from Merchant)
+    site_commission_from_merchant = models.DecimalField(max_digits=10, decimal_places=2)
+    
+    # 2. Delivery Charge Distribution
+    total_delivery_charge = models.DecimalField(max_digits=10, decimal_places=2)
+    site_delivery_commission = models.DecimalField(max_digits=10, decimal_places=2)
+    delivery_boy_net_earnings = models.DecimalField(max_digits=10, decimal_places=2)
+    merchant_net_payout = models.DecimalField(max_digits=10, decimal_places=2)  
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
     
     
 class MpesaPayment(models.Model):
@@ -104,6 +165,25 @@ class MpesaPayment(models.Model):
 
     def __str__(self):
         return f"Payment for {self.order.order_id} - {self.mpesa_receipt_number}"
+
+
+class ResturantMpesaPayment(models.Model):
+    order = models.OneToOneField(ResturantOrder, on_delete=models.CASCADE, related_name='payment_record')
+
+    merchant_request_id = models.CharField(max_length=100, unique=True)
+    checkout_request_id = models.CharField(max_length=100, unique=True)
+
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    phone_number = models.CharField(max_length=15)
+
+    mpesa_receipt_number = models.CharField(max_length=50, null=True, blank=True)
+    is_successful = models.BooleanField(default=False)
+    raw_callback_data = models.JSONField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Restaurant payment for {self.order.order_id} - {self.mpesa_receipt_number}"
     
     
 class UserPayout(models.Model):
@@ -112,7 +192,20 @@ class UserPayout(models.Model):
         DELIVERY = 'DELIVERY', 'Delivery Boy'
 
     user = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='payouts')
-    order_transaction = models.ForeignKey(EcommerceFinancialTransaction, on_delete=models.CASCADE)
+    order_transaction = models.ForeignKey(
+        EcommerceFinancialTransaction,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='payouts',
+    )
+    resturant_order_transaction = models.ForeignKey(
+        ResturantFinancialTransaction,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='payouts',
+    )
     
     role = models.CharField(max_length=10, choices=PayoutRole.choices)
     amount = models.DecimalField(max_digits=10, decimal_places=2)
@@ -125,4 +218,156 @@ class UserPayout(models.Model):
 
     def __str__(self):
         return f"Payout of {self.amount} to {self.user.email} ({self.role})"
+
+
+class BusBookingOrder(models.Model):
+    class BookingStatus(models.TextChoices):
+        PENDING = 'PENDING', 'Pending'
+        OCCUPIED = 'OCCUPIED', 'Occupied'
+        CONFIRMED = 'CONFIRMED', 'Confirmed'
+        CANCELLED = 'CANCELLED', 'Cancelled'
+
+    booking_id = models.CharField(max_length=30, unique=True, editable=False)
+    trip = models.ForeignKey('bus_service_app.Trip', on_delete=models.CASCADE, related_name='order_bookings')
+    customer = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='bus_booking_orders')
+    pickup_point = models.ForeignKey(
+        'bus_service_app.TripPoint',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='pickup_order_bookings',
+    )
+    dropoff_point = models.ForeignKey(
+        'bus_service_app.TripPoint',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='dropoff_order_bookings',
+    )
+    passenger_name = models.CharField(max_length=255)
+    passenger_phone = models.CharField(max_length=15)
+    seat_count = models.PositiveIntegerField(default=1)
+    amount_per_seat = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    status = models.CharField(max_length=20, choices=BookingStatus.choices, default=BookingStatus.PENDING)
+    is_paid = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        if not self.booking_id:
+            self.booking_id = f"BUS-{now().strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        trip_name = self.trip.trip_name if self.trip else 'Trip'
+        return f"{self.booking_id} - {trip_name}"
+
+
+class BusBookingSeatOrder(models.Model):
+    booking = models.ForeignKey(BusBookingOrder, on_delete=models.CASCADE, related_name='booking_seats')
+    seat = models.ForeignKey('bus_service_app.Seat', on_delete=models.CASCADE, related_name='seat_order_bookings')
+
+    class Meta:
+        unique_together = ('booking', 'seat')
+
+    def __str__(self):
+        return f"{self.booking.booking_id} - {self.seat.seat_number}"
+
+
+class BusBookingMpesaPayment(models.Model):
+    booking = models.OneToOneField(BusBookingOrder, on_delete=models.CASCADE, related_name='payment_record')
+
+    merchant_request_id = models.CharField(max_length=100, unique=True)
+    checkout_request_id = models.CharField(max_length=100, unique=True)
+
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    phone_number = models.CharField(max_length=15)
+
+    mpesa_receipt_number = models.CharField(max_length=50, null=True, blank=True)
+    is_successful = models.BooleanField(default=False)
+    raw_callback_data = models.JSONField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Bus booking payment for {self.booking.booking_id} - {self.mpesa_receipt_number}"
+
+
+class BusFinancialTransaction(models.Model):
+    booking = models.OneToOneField(BusBookingOrder, on_delete=models.CASCADE, related_name='ledger')
+
+    site_commission_from_owner = models.DecimalField(max_digits=10, decimal_places=2)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    owner_net_payout = models.DecimalField(max_digits=12, decimal_places=2)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Bus ledger {self.booking.booking_id}"
+
+
+class HotelBookingOrder(models.Model):
+    class BookingStatus(models.TextChoices):
+        PENDING = 'PENDING', 'Pending'
+        CONFIRMED = 'CONFIRMED', 'Confirmed'
+        CANCELLED = 'CANCELLED', 'Cancelled'
+        COMPLETED = 'COMPLETED', 'Completed'
+
+    booking_id = models.CharField(max_length=30, unique=True, editable=False)
+    customer = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='hotel_booking_orders')
+    merchant = models.ForeignKey('accounts.MerchantProfile', on_delete=models.CASCADE, related_name='hotel_booking_orders')
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    status = models.CharField(max_length=20, choices=BookingStatus.choices, default=BookingStatus.PENDING)
+    is_paid = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        if not self.booking_id:
+            self.booking_id = f"HTL-{now().strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.booking_id} - {self.merchant.shop_name}"
+
+
+class OrderRefund(models.Model):
+    class OrderType(models.TextChoices):
+        ECOMMERCE = 'ECOMMERCE', 'Ecommerce'
+        RESTAURANT = 'RESTAURANT', 'Restaurant'
+        BUS = 'BUS', 'Bus'
+        HOTEL = 'HOTEL', 'Hotel'
+
+    class CancelledBy(models.TextChoices):
+        CUSTOMER = 'CUSTOMER', 'Customer'
+        OWNER = 'OWNER', 'Owner'
+
+    class RefundStatus(models.TextChoices):
+        COMPLETED = 'COMPLETED', 'Completed'
+        NOT_REQUIRED = 'NOT_REQUIRED', 'Not Required'
+
+    refund_id = models.CharField(max_length=30, unique=True, editable=False)
+    order_type = models.CharField(max_length=20, choices=OrderType.choices)
+    cancelled_by = models.CharField(max_length=20, choices=CancelledBy.choices)
+    requested_by = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='order_refunds')
+
+    ecommerce_order = models.OneToOneField(EcommerceOrder, on_delete=models.CASCADE, null=True, blank=True, related_name='refund_record')
+    resturant_order = models.OneToOneField(ResturantOrder, on_delete=models.CASCADE, null=True, blank=True, related_name='refund_record')
+    bus_booking_order = models.OneToOneField(BusBookingOrder, on_delete=models.CASCADE, null=True, blank=True, related_name='refund_record')
+    hotel_booking_order = models.OneToOneField(HotelBookingOrder, on_delete=models.CASCADE, null=True, blank=True, related_name='refund_record')
+
+    refund_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    status = models.CharField(max_length=20, choices=RefundStatus.choices, default=RefundStatus.COMPLETED)
+    reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if not self.refund_id:
+            self.refund_id = f"RFD-{now().strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.refund_id} - {self.order_type}"
     

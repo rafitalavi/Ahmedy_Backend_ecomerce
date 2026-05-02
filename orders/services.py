@@ -7,6 +7,14 @@ import requests
 from django.conf import settings
 from django.utils.timezone import now
 
+from orders.models import (
+    ResturantOrder,
+    ResturantOrderItem,
+    UserPayout,
+    EcommerceFinancialTransaction,
+    ResturantFinancialTransaction,
+    ResturantMpesaPayment,
+)
 from site_comission.models import CommissionConfig, DeliveryRate
 
 class FinanceService:
@@ -50,6 +58,145 @@ class FinanceService:
             return config.value
         except CommissionConfig.DoesNotExist:
             return Decimal('0.00')
+        
+        
+class OrderFinancialService:
+    @staticmethod
+    def process_financial_records(order):
+        """
+        Calculates site commission and merchant net, then saves to ledger.
+        """
+        # Calculate subtotal from items
+        subtotal = sum(item.price_at_purchase * item.quantity for item in order.items.all())
+        
+        # 1. Get Commission using FinanceService
+        site_commission = FinanceService.get_commission_amount('MERCHANT', subtotal)
+        merchant_net = subtotal - site_commission
+        
+        # 2. Create the Ledger Entry
+        transaction = EcommerceFinancialTransaction.objects.create(
+            order=order,
+            site_commission_from_merchant=site_commission,
+            total_delivery_charge=order.delivery_fee,
+            site_delivery_commission=Decimal('0.00'), # Adjust if site takes a cut from delivery
+            delivery_boy_net_earnings=order.delivery_fee,
+            merchant_net_payout=merchant_net
+        )
+        
+        # 3. Create the Merchant Payout record
+        UserPayout.objects.create(
+            user=order.merchant.user,
+            order_transaction=transaction,
+            role=UserPayout.PayoutRole.MERCHANT,
+            amount=merchant_net,
+            is_completed=False
+        )
+        
+        return transaction
+
+
+
+
+from decimal import Decimal
+from django.db import transaction
+
+
+class FoodOrderService:
+    @staticmethod
+    def place_direct_order(user, food, address, quantity, phone_number, note=""):
+        # 1. Calculate Delivery Fee via FinanceService
+        delivery_fee = FinanceService.get_delivery_fee(
+            food.merchant, address.latitude, address.longitude
+        )
+        
+        subtotal = food.price * quantity
+        total_price = subtotal + delivery_fee
+
+        with transaction.atomic():
+            # 2. Create the Order
+            order = ResturantOrder.objects.create(
+                customer=user,
+                merchant=food.merchant,
+                delivery_address=address,
+                delivery_fee=delivery_fee,
+                total_amount=total_price
+            )
+
+            # 3. Create the Item
+            ResturantOrderItem.objects.create(
+                order=order,
+                food=food,
+                quantity=quantity,
+                price_at_purchase=food.price,
+                note=note
+            )
+
+            # 4. Generate Financial Ledger & Payout (Pending status)
+            # Use merchant_type target (e.g. RESTAURANT) to match CommissionConfig
+            merchant_target = order.merchant.merchant_type
+            site_fee = FinanceService.get_commission_amount(merchant_target, subtotal)
+            delivery_site_fee = FinanceService.get_commission_amount('DELIVERY', delivery_fee)
+            merchant_net = subtotal - site_fee
+            delivery_boy_net = delivery_fee - delivery_site_fee
+
+            if merchant_net < Decimal('0.00'):
+                merchant_net = Decimal('0.00')
+            if delivery_boy_net < Decimal('0.00'):
+                delivery_boy_net = Decimal('0.00')
+
+            ledger = ResturantFinancialTransaction.objects.create(
+                order=order,
+                site_commission_from_merchant=site_fee,
+                total_delivery_charge=delivery_fee,
+                site_delivery_commission=delivery_site_fee,
+                delivery_boy_net_earnings=delivery_boy_net,
+                merchant_net_payout=merchant_net
+            )
+
+            UserPayout.objects.create(
+                user=order.merchant.user,
+                resturant_order_transaction=ledger,
+                role=UserPayout.PayoutRole.MERCHANT,
+                amount=merchant_net,
+                transaction_reference=f"PENDING-{order.order_id}",
+            )
+
+        # 5. Trigger M-Pesa Payment
+        mpesa_res = MpesaService.initiate_stk_push(
+            phone=phone_number,
+            amount=total_price,
+            order_id=order.order_id
+        )
+
+        ResturantMpesaPayment.objects.create(
+            order=order,
+            merchant_request_id=mpesa_res.get('MerchantRequestID'),
+            checkout_request_id=mpesa_res.get('CheckoutRequestID'),
+            amount=total_price,
+            phone_number=MpesaService.normalize_phone(phone_number),
+            raw_callback_data={"status": "PENDING_CALLBACK"},
+        )
+
+        return order, mpesa_res
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 class MpesaService:
     REQUEST_TIMEOUT = 30

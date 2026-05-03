@@ -2,8 +2,8 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status, permissions
 from django.shortcuts import get_object_or_404
-from .models import RoomCategory, RoomCategoryExtraImage, Room
-from .serializers import RoomCategorySerializer, RoomSerializer ,HotelDetailSerializer,RoomCategoryDetailSerializer ,HotelReviewSerializer ,HotelListSerializer , MerchantBannerSerializer
+from .models import RoomCategory, RoomCategoryExtraImage, Room , HotelReview, HotelCheckInCheckoutable
+from .serializers import RoomCategorySerializer, RoomSerializer ,HotelDetailSerializer,RoomCategoryDetailSerializer ,HotelReviewSerializer ,HotelListSerializer , MerchantBannerSerializer ,HotelCheckInCheckoutableSerializer
 from .utils import BaseAPIView , IsCustomer
 from rest_framework.views import APIView
 from rest_framework import status, permissions
@@ -13,8 +13,79 @@ from accounts.models import MerchantProfile , MerchantBanner
 
 
 
+class HotelCheckInListCreateView(BaseAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        """List policy only for the logged-in merchant."""
+        # Filter by the merchant profile of the logged-in user
+        checkins = HotelCheckInCheckoutable.objects.filter(
+            hotel=request.user.merchant_profile, 
+            is_active=True
+        )
+        serializer = HotelCheckInCheckoutableSerializer(checkins, many=True)
+        return self.send_response(
+            success=True, 
+            message="Hotel policy retrieved.", 
+            data=serializer.data
+        )
+
+    def post(self, request):
+        try:
+            merchant_profile = request.user.merchant_profile
+        except (AttributeError, MerchantProfile.DoesNotExist):
+            return self.send_response(
+                success=False,
+                message="User is not a Merchant.",
+                status_code=status.HTTP_403_FORBIDDEN
+            )
+
+        # Check if policy already exists (since it's a OneToOne relationship)
+        if HotelCheckInCheckoutable.objects.filter(hotel=merchant_profile).exists():
+            return self.send_response(
+                success=False,
+                message="Policy already exists for this hotel. Use PATCH to update.",
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        serializer = HotelCheckInCheckoutableSerializer(data=request.data)
+        if serializer.is_valid():
+            serializer.save(hotel=merchant_profile)
+            return self.send_response(
+                success=True, 
+                message="Hotel policy created successfully.", 
+                data=serializer.data, 
+                status_code=status.HTTP_201_CREATED
+            )
+        return self.send_response(False, "Validation failed.", serializer.errors, status.HTTP_400_BAD_REQUEST)
 
 
+class HotelCheckInDetailView(BaseAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_object(self, pk, user):
+        # Secure the lookup: the policy MUST belong to the requesting user's merchant profile
+        return get_object_or_404(HotelCheckInCheckoutable, pk=pk, hotel__user=user)
+
+    def get(self, request, pk):
+        instance = self.get_object(pk, request.user)
+        serializer = HotelCheckInCheckoutableSerializer(instance)
+        return self.send_response(data=serializer.data)
+
+    def patch(self, request, pk):
+        instance = self.get_object(pk, request.user)
+        serializer = HotelCheckInCheckoutableSerializer(instance, data=request.data, partial=True)
+        
+        if serializer.is_valid():
+            serializer.save()
+            return self.send_response(message="Updated successfully.", data=serializer.data)
+        return self.send_response(False, "Update failed.", serializer.errors, status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, pk):
+        instance = self.get_object(pk, request.user)
+        instance.is_active = False
+        instance.save()
+        return self.send_response(message="Record deactivated.", status_code=status.HTTP_204_NO_CONTENT)
 # ==============================
 #  ROOM CATEGORY VIEWS
 # ==============================

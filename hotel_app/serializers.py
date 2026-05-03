@@ -1,11 +1,26 @@
 from rest_framework import serializers
-from .models import RoomCategory, RoomCategoryExtraImage , Room , HotelReview
+from .models import (
+    RoomCategory, RoomCategoryExtraImage, Room, HotelReview, HotelCheckInCheckoutable,
+    RoomAvailability, RoomBookingDetails
+)
+
 from accounts.models import MerchantProfile , MerchantBanner
 
 from django.db.models import Avg
+class HotelCheckInCheckoutableSerializer(serializers.ModelSerializer):
+    hotel_name = serializers.ReadOnlyField(source='hotel.shop_name')
 
-
-
+    class Meta:
+        model = HotelCheckInCheckoutable
+        # 'hotel' is still here so it shows in the response, 
+        # but read_only_fields prevents it from being required in the input.
+        fields = [
+            'id', 'hotel', 'hotel_name', 
+            'standard_check_in_time', 
+            'standard_check_out_time', 
+            'is_active'
+        ]
+        read_only_fields = ['hotel']
 class ExtraImageSerializer(serializers.ModelSerializer):
     class Meta:
         model = RoomCategoryExtraImage

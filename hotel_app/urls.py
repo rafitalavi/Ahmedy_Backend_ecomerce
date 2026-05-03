@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import (RoomCategoryAPIView, RoomCategoryDetailAPIView, RoomCategoryToggleView ,
-                   HotelReviewDetailAPIView, HotelReviewListCreateAPIView,RoomListCreateAPIView,HotelDetailAPIView, HotelHomeScreenAPIView,RoomDetailAPIView , RoomCategoryWithRoomsAPIView)
+                   HotelReviewDetailAPIView, HotelReviewListCreateAPIView,RoomListCreateAPIView,HotelDetailAPIView, HotelHomeScreenAPIView,RoomDetailAPIView , RoomCategoryWithRoomsAPIView , HotelCheckInListCreateView, HotelCheckInDetailView)
 urlpatterns = [
     path('categories/', RoomCategoryAPIView.as_view(), name='room-category-list-create'),
     path('categories/<uuid:pk>/', RoomCategoryDetailAPIView.as_view(), name='room-category-detail'),
@@ -13,7 +13,8 @@ urlpatterns = [
     path('reviews/<uuid:merchant_id>/create/', HotelReviewListCreateAPIView.as_view(), name='hotel-review-list-create'),
     path('home/', HotelHomeScreenAPIView.as_view(), name='hotel-home-screen'),
     path('hotels/<uuid:pk>/', HotelDetailAPIView.as_view(), name='hotel-detail'),
-
+    path('checkin-checkout/', HotelCheckInListCreateView.as_view(), name='hotel-checkin-checkout-list-create'),
+    path('checkin-checkout/<uuid:pk>/', HotelCheckInDetailView.as_view(), name='hotel-checkin-checkout-detail'),
     
     
     # path('rooms/<uuid:pk>/toggle/', RoomToggleView.as_view(), name='room-toggle'),

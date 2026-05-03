@@ -318,19 +318,128 @@ class HotelBookingOrder(models.Model):
     booking_id = models.CharField(max_length=30, unique=True, editable=False)
     customer = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='hotel_booking_orders')
     merchant = models.ForeignKey('accounts.MerchantProfile', on_delete=models.CASCADE, related_name='hotel_booking_orders')
-    total_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    
+    # Primary booking date and date range
+    check_in_date = models.DateField(null=True, blank=True)
+    check_out_date = models.DateField(null=True, blank=True)
+    number_of_nights = models.PositiveIntegerField(default=1)
+    number_of_guests = models.PositiveIntegerField(default=1)
+    
+    # Financial breakdown
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    
+    # Guest's contact information
+    guest_name = models.CharField(max_length=255, null=True, blank=True)
+    guest_phone = models.CharField(max_length=15, null=True, blank=True)
+    guest_email = models.EmailField(null=True, blank=True)
+    special_requests = models.TextField(null=True, blank=True)
+    
     status = models.CharField(max_length=20, choices=BookingStatus.choices, default=BookingStatus.PENDING)
     is_paid = models.BooleanField(default=False)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def save(self, *args, **kwargs):
         if not self.booking_id:
             self.booking_id = f"HTL-{now().strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
+        
+        # Calculate number of nights
+        if self.check_in_date and self.check_out_date:
+            self.number_of_nights = (self.check_out_date - self.check_in_date).days
+            if self.number_of_nights <= 0:
+                raise ValueError("Check-out date must be after check-in date")
+        
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.booking_id} - {self.merchant.shop_name}"
+        return f"{self.booking_id} - {self.merchant.shop_name} ({self.check_in_date} to {self.check_out_date})"
+
+
+class HotelBookingOrderItem(models.Model):
+    """
+    Represents individual room bookings within a hotel booking order.
+    Each item can be a different room category for the same or different dates.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    booking = models.ForeignKey(HotelBookingOrder, on_delete=models.CASCADE, related_name='booking_items')
+    
+    room_category = models.ForeignKey(
+        'hotel_app.RoomCategory', 
+        on_delete=models.PROTECT,
+        related_name='hotel_booking_items'
+    )
+    assigned_room = models.ForeignKey(
+        'hotel_app.Room',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='hotel_booking_items',
+        help_text="System-assigned room"
+    )
+    
+    quantity = models.PositiveIntegerField(default=1)  # Number of rooms of this category
+    nightly_rate = models.DecimalField(max_digits=10, decimal_places=2)  # Price per night per room
+    number_of_nights = models.PositiveIntegerField()
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2)  # quantity * nightly_rate * number_of_nights
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        self.subtotal = self.quantity * self.nightly_rate * self.number_of_nights
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.room_category.name} x{self.quantity} - {self.booking.booking_id}"
+
+
+class HotelBookingMpesaPayment(models.Model):
+    """M-Pesa payment record for hotel bookings"""
+    booking = models.OneToOneField(HotelBookingOrder, on_delete=models.CASCADE, related_name='payment_record')
+
+    merchant_request_id = models.CharField(max_length=100, unique=True)
+    checkout_request_id = models.CharField(max_length=100, unique=True)
+
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    phone_number = models.CharField(max_length=15)
+
+    mpesa_receipt_number = models.CharField(max_length=50, null=True, blank=True)
+    is_successful = models.BooleanField(default=False)
+    raw_callback_data = models.JSONField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Hotel payment {self.booking.booking_id} - {self.mpesa_receipt_number}"
+
+
+class HotelFinancialTransaction(models.Model):
+    """
+    Tracks financial breakdown for hotel bookings including commissions.
+    Similar to other service financial transactions.
+    """
+    booking = models.OneToOneField(HotelBookingOrder, on_delete=models.CASCADE, related_name='ledger')
+    
+    # Site commission from merchant (platform cut)
+    site_commission_from_merchant = models.DecimalField(max_digits=10, decimal_places=2)
+    
+    # Total booking amount
+    total_booking_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    
+    # What hotel merchant receives after commission
+    merchant_net_payout = models.DecimalField(max_digits=12, decimal_places=2)
+    
+    # Commission percentage applied (for reference)
+    commission_percentage = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Hotel ledger {self.booking.booking_id}"
 
 
 class OrderRefund(models.Model):

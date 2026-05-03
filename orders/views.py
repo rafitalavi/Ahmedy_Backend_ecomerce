@@ -8,7 +8,7 @@ from .models import (
     EcommerceFinancialTransaction, MpesaPayment, ResturantMpesaPayment, BusBookingOrder,
     BusBookingMpesaPayment,
     BusFinancialTransaction,
-    HotelBookingOrder,
+    HotelBookingOrder, HotelBookingOrderItem, HotelBookingMpesaPayment, HotelFinancialTransaction,
     OrderRefund,
     ResturantOrder,
 )
@@ -23,7 +23,12 @@ from .serializers import (
     BusBookingOrderSerializer,
     CancelOrderRefundSerializer,
     MerchantOrderSerializer,
-    MerchantOrderDetailSerializer
+    MerchantOrderDetailSerializer,
+    HotelBookingOrderSerializer,
+    HotelBookingCreateSerializer,
+    HotelBookingListSerializer,
+    HotelBookingMpesaPaymentSerializer,
+    HotelBookingAvailabilitySerializer
 )
 class CreateOrderView(BaseAPIView):
     def post(self, request):
@@ -388,8 +393,15 @@ class MpesaCallbackView(BaseAPIView):
             ).first()
 
         bus_booking_payment = None
+        hotel_booking_payment = None
         if not payment and not resturant_payment:
             bus_booking_payment = BusBookingMpesaPayment.objects.filter(
+                merchant_request_id=stk_callback.get('MerchantRequestID'),
+                checkout_request_id=stk_callback.get('CheckoutRequestID')
+            ).first()
+
+        if not payment and not resturant_payment and not bus_booking_payment:
+            hotel_booking_payment = HotelBookingMpesaPayment.objects.filter(
                 merchant_request_id=stk_callback.get('MerchantRequestID'),
                 checkout_request_id=stk_callback.get('CheckoutRequestID')
             ).first()
@@ -455,6 +467,24 @@ class MpesaCallbackView(BaseAPIView):
                 bus_booking_payment.booking.status = 'CANCELLED'
                 bus_booking_payment.booking.save()
             bus_booking_payment.save()
+
+        elif hotel_booking_payment:
+            hotel_booking_payment.raw_callback_data = stk_callback
+            if result_code == '0':
+                if hotel_booking_payment.is_successful and hotel_booking_payment.booking.is_paid:
+                    hotel_booking_payment.save(update_fields=['raw_callback_data'])
+                    return self.send_response(success=True, message="Callback already processed")
+
+                hotel_booking_payment.is_successful = True
+                hotel_booking_payment.mpesa_receipt_number = extract_mpesa_receipt(stk_callback)
+                hotel_booking_payment.booking.is_paid = True
+                hotel_booking_payment.booking.status = 'CONFIRMED'
+                hotel_booking_payment.booking.save()
+            else:
+                hotel_booking_payment.is_successful = False
+                hotel_booking_payment.booking.status = 'CANCELLED'
+                hotel_booking_payment.booking.save()
+            hotel_booking_payment.save()
 
         return self.send_response(success=True, message="Callback processed")
 
@@ -579,8 +609,8 @@ def test_mpesa_callback(request):
     }
     
     # Manually call callback logic
-    from .models import MpesaPayment, ResturantMpesaPayment, BusBookingMpesaPayment
-    
+    from .models import MpesaPayment, ResturantMpesaPayment, BusBookingMpesaPayment, HotelBookingMpesaPayment
+
     payment = MpesaPayment.objects.filter(
         merchant_request_id=merchant_req,
         checkout_request_id=checkout_req
@@ -597,6 +627,12 @@ def test_mpesa_callback(request):
     if not payment and not resturant_payment:
         bus_booking_payment = BusBookingMpesaPayment.objects.filter(
             merchant_request_id=merchant_req,
+            checkout_request_id=checkout_req
+        ).first()
+
+    hotel_booking_payment = None
+    if not payment and not resturant_payment and not bus_booking_payment:
+        hotel_booking_payment = HotelBookingMpesaPayment.objects.filter(
             checkout_request_id=checkout_req
         ).first()
 
@@ -655,8 +691,395 @@ def test_mpesa_callback(request):
         response_data['processed'] = True
         response_data['order_id'] = bus_booking_payment.booking.booking_id
         response_data['status'] = bus_booking_payment.booking.status
+
+    elif hotel_booking_payment:
+        response_data['type'] = 'hotel'
+        hotel_booking_payment.raw_callback_data = stk_callback
+        if result_code == '0':
+            hotel_booking_payment.is_successful = True
+            hotel_booking_payment.mpesa_receipt_number = 'TEST123456'
+            hotel_booking_payment.booking.is_paid = True
+            hotel_booking_payment.booking.status = 'CONFIRMED'
+            hotel_booking_payment.booking.save()
+        else:
+            hotel_booking_payment.is_successful = False
+            hotel_booking_payment.booking.status = 'CANCELLED'
+            hotel_booking_payment.booking.save()
+        hotel_booking_payment.save()
+        response_data['processed'] = True
+        response_data['order_id'] = hotel_booking_payment.booking.booking_id
+        response_data['status'] = hotel_booking_payment.booking.status
     
     else:
         return JsonResponse({'error': 'Payment not found'}, status=404)
     
     return JsonResponse(response_data)
+
+
+# ==================== Hotel Booking Views ====================
+
+class HotelBookingAvailabilityView(BaseAPIView):
+    """Check room availability and pricing for a hotel during specific dates."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        """
+        POST /api/hotel/availability/
+        {
+            "merchant_id": "uuid",
+            "check_in_date": "2026-03-26",
+            "check_out_date": "2026-03-27"
+        }
+        """
+        serializer = HotelBookingAvailabilitySerializer(data=request.data)
+        if not serializer.is_valid():
+            return self.send_response(
+                success=False, 
+                message="Invalid data", 
+                data=serializer.errors,
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            from hotel_app.utils import get_available_categories_and_prices
+            
+            merchant_id = serializer.validated_data['merchant_id']
+            check_in_date = serializer.validated_data['check_in_date']
+            check_out_date = serializer.validated_data['check_out_date']
+            
+            # Get hotel merchant
+            merchant = get_object_or_404(
+                MerchantProfile,
+                id=merchant_id,
+                merchant_type='HOTEL'
+            )
+            
+            # Get available categories with pricing
+            available_categories = get_available_categories_and_prices(
+                merchant_id,
+                check_in_date,
+                check_out_date
+            )
+            
+            return self.send_response(
+                success=True,
+                message="Availability retrieved successfully",
+                data={
+                    'hotel': {
+                        'id': str(merchant.id),
+                        'name': merchant.shop_name,
+                        'logo': request.build_absolute_uri(merchant.logo.url) if merchant.logo else None,
+                    },
+                    'check_in_date': check_in_date,
+                    'check_out_date': check_out_date,
+                    'available_categories': available_categories
+                }
+            )
+        except Exception as e:
+            return self.send_response(
+                success=False,
+                message=str(e),
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class HotelBookingCreateView(BaseAPIView):
+    """Create a new hotel booking order."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        """
+        POST /api/hotel/bookings/create/
+        {
+            "merchant_id": "uuid",
+            "check_in_date": "2026-03-26",
+            "check_out_date": "2026-03-27",
+            "guest_name": "John Doe",
+            "guest_phone": "+254712345678",
+            "guest_email": "john@example.com",
+            "number_of_guests": 2,
+            "special_requests": "Late checkout preferred",
+            "room_bookings": [
+                {"category_id": "uuid", "quantity": 1},
+                {"category_id": "uuid", "quantity": 2}
+            ]
+        }
+        """
+        user = request.user
+        serializer = HotelBookingCreateSerializer(data=request.data)
+        
+        if not serializer.is_valid():
+            return self.send_response(
+                success=False,
+                message="Invalid data",
+                data=serializer.errors,
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            from hotel_app.utils import (
+                get_available_rooms_by_category, 
+                calculate_booking_cost,
+                get_date_range,
+                reserve_rooms,
+            )
+            from hotel_app.models import RoomCategory
+            from .utils import calculate_hotel_commission, create_hotel_financial_transaction
+            
+            validated_data = serializer.validated_data
+            merchant_id = validated_data['merchant_id']
+            check_in_date = validated_data['check_in_date']
+            check_out_date = validated_data['check_out_date']
+            room_bookings = validated_data['room_bookings']
+            
+            # Verify hotel merchant exists
+            merchant = get_object_or_404(
+                MerchantProfile,
+                id=merchant_id,
+                merchant_type='HOTEL'
+            )
+            
+            # Atomic transaction for creating booking
+            with transaction.atomic():
+                # Calculate total cost
+                subtotal = Decimal('0.00')
+                booking_items_data = []
+                
+                for room_booking in room_bookings:
+                    category_id = room_booking['category_id']
+                    quantity = int(room_booking['quantity'])
+                    
+                    # Verify category belongs to hotel
+                    category = get_object_or_404(
+                        RoomCategory,
+                        id=category_id,
+                        merchant=merchant
+                    )
+                    
+                    # Calculate cost
+                    cost_info = calculate_booking_cost(
+                        category_id,
+                        quantity,
+                        check_in_date,
+                        check_out_date
+                    )
+                    
+                    subtotal += cost_info['subtotal']
+                    booking_items_data.append({
+                        'category': category,
+                        'quantity': quantity,
+                        'cost_info': cost_info
+                    })
+                
+                # Calculate commission
+                commission_data = calculate_hotel_commission(subtotal)
+                total_amount = subtotal
+                
+                # Create booking order
+                booking = HotelBookingOrder.objects.create(
+                    customer=user,
+                    merchant=merchant,
+                    check_in_date=check_in_date,
+                    check_out_date=check_out_date,
+                    number_of_nights=(check_out_date - check_in_date).days,
+                    number_of_guests=validated_data['number_of_guests'],
+                    guest_name=validated_data['guest_name'],
+                    guest_phone=validated_data['guest_phone'],
+                    guest_email=validated_data.get('guest_email', ''),
+                    special_requests=validated_data.get('special_requests', ''),
+                    subtotal=subtotal,
+                    total_amount=total_amount
+                )
+                
+                # Create booking items with room assignment
+                for item_data in booking_items_data:
+                    category = item_data['category']
+                    quantity = item_data['quantity']
+                    cost_info = item_data['cost_info']
+                    
+                    # Get available rooms (system assigns rooms automatically)
+                    try:
+                        available_room_ids = get_available_rooms_by_category(
+                            merchant_id,
+                            category.id,
+                            check_in_date,
+                            check_out_date,
+                            quantity
+                        )
+                    except ValueError as e:
+                        return self.send_response(
+                            success=False,
+                            message=str(e),
+                            status_code=status.HTTP_400_BAD_REQUEST
+                        )
+                    
+                    # Create order item for first assigned room
+                    for i, room_id in enumerate(available_room_ids):
+                        from hotel_app.models import Room
+                        room = Room.objects.get(id=room_id)
+                        
+                        HotelBookingOrderItem.objects.create(
+                            booking=booking,
+                            room_category=category,
+                            assigned_room=room,
+                            quantity=1,
+                            nightly_rate=cost_info['nightly_rate'],
+                            number_of_nights=cost_info['number_of_nights'],
+                            subtotal=cost_info['nightly_rate'] * cost_info['number_of_nights']
+                        )
+                
+                # Create financial transaction
+                create_hotel_financial_transaction(booking)
+
+                # Reserve assigned rooms for the booked date range
+                reserved_room_ids = [
+                    item.assigned_room_id for item in booking.booking_items.all()
+                    if item.assigned_room_id
+                ]
+                if reserved_room_ids:
+                    reserve_rooms(reserved_room_ids, check_in_date, check_out_date)
+
+                # Initiate M-Pesa payment for hotel booking
+                mpesa_response = MpesaService.initiate_stk_push(
+                    phone=validated_data['guest_phone'],
+                    amount=booking.total_amount,
+                    order_id=booking.booking_id,
+                )
+                HotelBookingMpesaPayment.objects.create(
+                    booking=booking,
+                    merchant_request_id=mpesa_response.get('MerchantRequestID'),
+                    checkout_request_id=mpesa_response.get('CheckoutRequestID'),
+                    amount=booking.total_amount,
+                    phone_number=MpesaService.normalize_phone(validated_data['guest_phone']),
+                    raw_callback_data={"status": "PENDING_CALLBACK"},
+                )
+
+                booking_serializer = HotelBookingOrderSerializer(booking, context={'request': request})
+                return self.send_response(
+                    success=True,
+                    message="Booking created successfully. Complete payment via M-Pesa prompt.",
+                    data={
+                        'booking': booking_serializer.data,
+                        'mpesa': mpesa_response,
+                    },
+                    status_code=status.HTTP_201_CREATED
+                )
+                
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            return self.send_response(
+                success=False,
+                message=f"Booking creation failed: {str(e)}",
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class HotelBookingListView(BaseAPIView):
+    """List hotel bookings for the authenticated user."""
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = StandardResultsSetPagination
+
+    def get(self, request):
+        """GET /api/hotel/bookings/"""
+        user = request.user
+        bookings = HotelBookingOrder.objects.filter(customer=user).select_related(
+            'merchant'
+        ).prefetch_related('booking_items').order_by('-created_at')
+        
+        paginator = self.pagination_class()
+        paginated_bookings = paginator.paginate_queryset(bookings, request)
+        
+        serializer = HotelBookingListSerializer(paginated_bookings, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+
+class HotelBookingDetailView(BaseAPIView):
+    """Get details of a specific hotel booking."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, booking_id):
+        """GET /api/hotel/bookings/{booking_id}/"""
+        user = request.user
+        
+        booking = get_object_or_404(
+            HotelBookingOrder,
+            booking_id=booking_id,
+            customer=user
+        )
+        
+        serializer = HotelBookingOrderSerializer(booking)
+        return self.send_response(
+            success=True,
+            message="Booking retrieved successfully",
+            data=serializer.data
+        )
+
+
+class HotelBookingCancelView(BaseAPIView):
+    """Cancel a hotel booking."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, booking_id):
+        """POST /api/hotel/bookings/{booking_id}/cancel/"""
+        user = request.user
+        
+        booking = get_object_or_404(
+            HotelBookingOrder,
+            booking_id=booking_id,
+            customer=user
+        )
+        
+        # Only allow cancellation if not completed or already cancelled
+        if booking.status in ['COMPLETED', 'CANCELLED']:
+            return self.send_response(
+                success=False,
+                message=f"Cannot cancel booking with status {booking.status}",
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            with transaction.atomic():
+                from hotel_app.utils import release_room_reservation
+                
+                # Get assigned rooms
+                booking_items = booking.booking_items.all()
+                room_ids = [item.assigned_room_id for item in booking_items if item.assigned_room_id]
+                
+                # Release rooms
+                if room_ids:
+                    release_room_reservation(
+                        room_ids,
+                        booking.check_in_date,
+                        booking.check_out_date
+                    )
+                
+                # Update booking status
+                booking.status = 'CANCELLED'
+                booking.save()
+                
+                # Create refund record if payment was made
+                if booking.is_paid:
+                    from .models import OrderRefund
+                    OrderRefund.objects.create(
+                        order_type='HOTEL',
+                        cancelled_by='CUSTOMER',
+                        requested_by=user,
+                        hotel_booking_order=booking,
+                        refund_amount=booking.total_amount,
+                        reason=request.data.get('reason', 'Customer cancellation')
+                    )
+                
+                serializer = HotelBookingOrderSerializer(booking)
+                return self.send_response(
+                    success=True,
+                    message="Booking cancelled successfully",
+                    data=serializer.data
+                )
+                
+        except Exception as e:
+            return self.send_response(
+                success=False,
+                message=f"Cancellation failed: {str(e)}",
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

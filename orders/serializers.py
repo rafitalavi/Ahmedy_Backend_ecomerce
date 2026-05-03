@@ -1,7 +1,8 @@
 from rest_framework import serializers
 from .models import (
     EcommerceOrder, EcommerceOrderItem, 
-    EcommerceFinancialTransaction, MpesaPayment, BusBookingOrder, BusBookingSeatOrder
+    EcommerceFinancialTransaction, MpesaPayment, BusBookingOrder, BusBookingSeatOrder,
+    HotelBookingOrder, HotelBookingOrderItem, HotelBookingMpesaPayment, HotelFinancialTransaction
 )
 from user_address.models import UserAddress
 from restaurant_app.models import Food
@@ -224,3 +225,175 @@ class MerchantOrderDetailSerializer(serializers.ModelSerializer):
             'status', 'is_paid', 'receiver_otp', 'merchant_otp', 
             'created_at', 'items'
         ]
+
+
+# ==================== Hotel Booking Serializers ====================
+
+class HotelBookingOrderItemSerializer(serializers.ModelSerializer):
+    """Serializes individual room bookings within a hotel order."""
+    room_category_name = serializers.ReadOnlyField(source='room_category.name')
+    assigned_room_number = serializers.ReadOnlyField(source='assigned_room.room_number_or_name')
+
+    class Meta:
+        model = HotelBookingOrderItem
+        fields = [
+            'id', 'room_category', 'room_category_name', 'assigned_room',
+            'assigned_room_number', 'quantity', 'nightly_rate',
+            'number_of_nights', 'subtotal', 'created_at'
+        ]
+        read_only_fields = ['id', 'assigned_room', 'created_at']
+
+
+class HotelFinancialTransactionSerializer(serializers.ModelSerializer):
+    """Breakdown of commission and payouts for hotel booking."""
+    class Meta:
+        model = HotelFinancialTransaction
+        fields = [
+            'total_booking_amount', 'site_commission_from_merchant',
+            'commission_percentage', 'merchant_net_payout'
+        ]
+        read_only_fields = fields
+
+
+class HotelBookingOrderSerializer(serializers.ModelSerializer):
+    """Main hotel booking order serializer."""
+    booking_items = HotelBookingOrderItemSerializer(many=True, read_only=True)
+    ledger = HotelFinancialTransactionSerializer(read_only=True)
+    merchant_name = serializers.ReadOnlyField(source='merchant.shop_name')
+    customer_name = serializers.ReadOnlyField(source='customer.full_name')
+    merchant_logo = serializers.SerializerMethodField()
+
+    class Meta:
+        model = HotelBookingOrder
+        fields = [
+            'id', 'booking_id', 'customer', 'customer_name', 'merchant',
+            'merchant_name', 'merchant_logo', 'check_in_date', 'check_out_date',
+            'number_of_nights', 'number_of_guests', 'guest_name', 'guest_phone',
+            'guest_email', 'special_requests', 'subtotal', 'total_amount',
+            'booking_items', 'ledger', 'status', 'is_paid', 'paid_at',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'id', 'booking_id', 'customer', 'subtotal', 'total_amount',
+            'paid_at', 'created_at', 'updated_at'
+        ]
+
+    def get_merchant_logo(self, obj):
+        request = self.context.get('request')
+        logo = getattr(obj.merchant, 'logo', None)
+        if not logo:
+            return None
+        try:
+            return request.build_absolute_uri(logo.url) if request else logo.url
+        except Exception:
+            return str(logo)
+
+
+class HotelBookingCreateSerializer(serializers.Serializer):
+    """Serializer for creating new hotel bookings with multiple room categories."""
+    merchant_id = serializers.UUIDField()
+    check_in_date = serializers.DateField(format='%Y-%m-%d')
+    check_out_date = serializers.DateField(format='%Y-%m-%d')
+    
+    guest_name = serializers.CharField(max_length=255)
+    guest_phone = serializers.CharField(max_length=15)
+    guest_email = serializers.EmailField(required=False, allow_blank=True)
+    number_of_guests = serializers.IntegerField(min_value=1, default=1)
+    special_requests = serializers.CharField(required=False, allow_blank=True)
+    
+    # Room bookings: list of {category_id, quantity}
+    room_bookings = serializers.ListField(
+        child=serializers.DictField(
+            child=serializers.CharField(),
+        ),
+        allow_empty=False
+    )
+
+    def validate_check_in_date(self, value):
+        from datetime import datetime
+        today = datetime.now().date()
+        if value < today:
+            raise serializers.ValidationError("Check-in date cannot be in the past.")
+        return value
+
+    def validate(self, attrs):
+        check_in = attrs.get('check_in_date')
+        check_out = attrs.get('check_out_date')
+        
+        if check_out <= check_in:
+            raise serializers.ValidationError(
+                "Check-out date must be after check-in date."
+            )
+        
+        # Validate room bookings format
+        room_bookings = attrs.get('room_bookings', [])
+        if not room_bookings:
+            raise serializers.ValidationError(
+                {'room_bookings': 'At least one room must be booked.'}
+            )
+        
+        for booking in room_bookings:
+            if 'category_id' not in booking:
+                raise serializers.ValidationError(
+                    {'room_bookings': 'Each booking must have a category_id.'}
+                )
+            if 'quantity' not in booking:
+                raise serializers.ValidationError(
+                    {'room_bookings': 'Each booking must have a quantity.'}
+                )
+            try:
+                quantity = int(booking['quantity'])
+                if quantity < 1:
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise serializers.ValidationError(
+                    {'room_bookings': 'Quantity must be a positive integer.'}
+                )
+        
+        return attrs
+
+
+class HotelBookingListSerializer(serializers.ModelSerializer):
+    """Simplified serializer for listing hotel bookings."""
+    merchant_name = serializers.ReadOnlyField(source='merchant.shop_name')
+    customer_name = serializers.ReadOnlyField(source='customer.full_name')
+
+    class Meta:
+        model = HotelBookingOrder
+        fields = [
+            'id', 'booking_id', 'customer_name', 'merchant_name',
+            'check_in_date', 'check_out_date', 'total_amount',
+            'status', 'is_paid', 'created_at'
+        ]
+
+
+class HotelBookingMpesaPaymentSerializer(serializers.ModelSerializer):
+    """Serializer for M-Pesa payment records."""
+    booking_id = serializers.ReadOnlyField(source='booking.booking_id')
+
+    class Meta:
+        model = HotelBookingMpesaPayment
+        fields = [
+            'id', 'booking', 'booking_id', 'amount', 'phone_number',
+            'mpesa_receipt_number', 'is_successful', 'created_at'
+        ]
+        read_only_fields = [
+            'id', 'mpesa_receipt_number', 'is_successful', 'created_at'
+        ]
+
+
+class HotelBookingAvailabilitySerializer(serializers.Serializer):
+    """Serializer for checking room availability and pricing."""
+    merchant_id = serializers.UUIDField()
+    check_in_date = serializers.DateField(format='%Y-%m-%d')
+    check_out_date = serializers.DateField(format='%Y-%m-%d')
+    
+    def validate(self, attrs):
+        check_in = attrs.get('check_in_date')
+        check_out = attrs.get('check_out_date')
+        
+        if check_out <= check_in:
+            raise serializers.ValidationError(
+                "Check-out date must be after check-in date."
+            )
+        return attrs

@@ -10,6 +10,11 @@ from .views import (
     MerchantOrderListView,
     MerchantOrderDetailView,
     
+    HotelBookingAvailabilityView,
+    HotelBookingCreateView,
+    HotelBookingListView,
+    HotelBookingDetailView,
+    HotelBookingCancelView,
 )
 
 urlpatterns = [
@@ -23,6 +28,13 @@ urlpatterns = [
     path('cancel-refund/', CancelOrderRefundView.as_view(), name='cancel-order-refund'),
     path('merchant/orders/', MerchantOrderListView.as_view(), name='merchant-order-list'),
     path('merchant/orders/<str:order_id>/', MerchantOrderDetailView.as_view(), name='merchant-order-detail'),
+    
+    # Hotel Booking Endpoints
+    path('hotel/availability/', HotelBookingAvailabilityView.as_view(), name='hotel-availability'),
+    path('hotel/bookings/create/', HotelBookingCreateView.as_view(), name='hotel-booking-create'),
+    path('hotel/bookings/', HotelBookingListView.as_view(), name='hotel-booking-list'),
+    path('hotel/bookings/<str:booking_id>/', HotelBookingDetailView.as_view(), name='hotel-booking-detail'),
+    path('hotel/bookings/<str:booking_id>/cancel/', HotelBookingCancelView.as_view(), name='hotel-booking-cancel'),
     
     # TEST ENDPOINT - Remove before production
     path('test-callback/', test_mpesa_callback, name='test-callback'),

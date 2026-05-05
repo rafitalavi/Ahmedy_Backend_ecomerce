@@ -11,7 +11,7 @@ class EcommerceOrder(models.Model):
         PENDING = 'PENDING', 'Pending'
         CONFIRMED = 'CONFIRMED', 'Confirmed'
         PROCESSING = 'PROCESSING', 'Processing'
-       
+        READY = 'READY', 'Ready'
         SHIPPED = 'SHIPPED', 'Shipped'
         DELIVERED = 'DELIVERED', 'Delivered'
         CANCELLED = 'CANCELLED', 'Cancelled'

@@ -37,9 +37,6 @@ MPESA_CONSUMER_SECRET = os.getenv('MPESA_CONSUMER_SECRET') or os.getenv('DARAJA_
 MPESA_SHORTCODE = os.getenv('MPESA_SHORTCODE') or os.getenv('DARAJA_SHORTCODE')
 MPESA_PASSKEY = os.getenv('MPESA_PASSKEY') or os.getenv('DARAJA_PASSKEY')
 MPESA_CALLBACK_URL = os.getenv('MPESA_CALLBACK_URL', os.getenv('DARAJA_CALLBACK_URL', '')).strip()
-# Enable a local sandbox/testing mode which bypasses real Daraja STK when True
-# Use environment variable MPESA_SANDBOX (1/true/on) to control it.
-MPESA_SANDBOX = env_bool('MPESA_SANDBOX', True)
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = 'django-insecure-@8i2pj872c1wr)^d2^!!-pbuuam#+q&$@tcjxxplm6zn=3(zz6'
 
@@ -75,6 +72,8 @@ INSTALLED_APPS = [
     'user_address',
     'channels',
     'orders',
+    'customer_order_lists',
+    'user_locations',
 ]
 
 MIDDLEWARE = [
@@ -170,6 +169,23 @@ CHANNEL_LAYERS = {
         },
     },
 }
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {
+            "hosts": [("127.0.0.1", 6379)],
+        },
+    },
+}
+
+
+
+CELERY_BROKER_URL = 'redis://127.0.0.1:6379/0'
+CELERY_RESULT_BACKEND = 'redis://127.0.0.1:6379/1'
+
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
 
 # Internationalization
 # https://docs.djangoproject.com/en/6.0/topics/i18n/
@@ -181,6 +197,15 @@ TIME_ZONE = 'UTC'
 USE_I18N = True
 
 USE_TZ = True
+
+
+
+CELERY_BEAT_SCHEDULE = {
+    'update-bus-trips-every-minute': {
+        'task': 'bus_service_app.tasks.manage_trip_status_lifecycle',
+        'schedule': 60.0, # Every 1 minute
+    },
+}
 
 # Email
 # https://docs.djangoproject.com/en/6.0/topics/email/

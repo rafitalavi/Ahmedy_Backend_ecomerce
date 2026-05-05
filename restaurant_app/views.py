@@ -313,3 +313,11 @@ class FoodReviewAPIView(APIView):
             return Response({"error": "Not found."}, status=status.HTTP_404_NOT_FOUND)
         review.delete()
         return Response({"message": "Deleted."}, status=status.HTTP_204_NO_CONTENT)
+    
+    
+    
+    
+    
+# Oreder Management for owener
+
+

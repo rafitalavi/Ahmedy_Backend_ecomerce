@@ -48,6 +48,7 @@ class Trip(models.Model):
     approx_distance = models.CharField(max_length=100,null=True, blank=True)
     about_tour = models.TextField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=TRIP_STATUS, default='SCHEDULED')
+
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

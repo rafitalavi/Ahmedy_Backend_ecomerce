@@ -16,7 +16,7 @@ from accounts.models import MerchantProfile
 from restaurant_app.models import Food
 from django.shortcuts import get_object_or_404
 from user_address.models import UserAddress
-from .utils import BaseAPIView ,StandardResultsSetPagination
+from .utils import BaseAPIView ,StandardResultsSetPagination, send_order_confirmation_email
 from .serializers import (
     FoodCheckoutSerializer,
     BusBookingCreateSerializer,
@@ -426,6 +426,8 @@ class MpesaCallbackView(BaseAPIView):
                     elif order_item.product_id and order_item.product:
                         order_item.product.total_stock -= order_item.quantity
                         order_item.product.save()
+                # Send confirmation email
+                send_order_confirmation_email(payment.order, 'ecommerce')
             else:
                 payment.is_successful = False
                 payment.order.status = 'CANCELLED'
@@ -444,6 +446,8 @@ class MpesaCallbackView(BaseAPIView):
                 resturant_payment.order.is_paid = True
                 resturant_payment.order.status = 'CONFIRMED'
                 resturant_payment.order.save()
+                # Send confirmation email
+                send_order_confirmation_email(resturant_payment.order, 'restaurant')
             else:
                 resturant_payment.is_successful = False
                 resturant_payment.order.status = 'CANCELLED'
@@ -462,6 +466,8 @@ class MpesaCallbackView(BaseAPIView):
                 bus_booking_payment.booking.is_paid = True
                 bus_booking_payment.booking.status = 'CONFIRMED'
                 bus_booking_payment.booking.save()
+                # Send confirmation email
+                send_order_confirmation_email(bus_booking_payment.booking, 'bus')
             else:
                 bus_booking_payment.is_successful = False
                 bus_booking_payment.booking.status = 'CANCELLED'
@@ -480,6 +486,8 @@ class MpesaCallbackView(BaseAPIView):
                 hotel_booking_payment.booking.is_paid = True
                 hotel_booking_payment.booking.status = 'CONFIRMED'
                 hotel_booking_payment.booking.save()
+                # Send confirmation email
+                send_order_confirmation_email(hotel_booking_payment.booking, 'hotel')
             else:
                 hotel_booking_payment.is_successful = False
                 hotel_booking_payment.booking.status = 'CANCELLED'
@@ -579,12 +587,21 @@ from django.http import JsonResponse
 
 @csrf_exempt
 @require_http_methods(["GET"])
+@csrf_exempt
+@require_http_methods(["GET"])
 def test_mpesa_callback(request):
     """
     Manual test endpoint for simulating Safaricom callbacks.
     Usage: GET /api/orders/test-callback/?merchant_req=ID&checkout_req=ID&success=true
-    Remove this endpoint before deploying to production.
     """
+    def extract_mpesa_receipt(callback_payload):
+        callback_metadata = callback_payload.get('CallbackMetadata', {})
+        items = callback_metadata.get('Item', [])
+        for item in items:
+            if item.get('Name') == 'MpesaReceiptNumber':
+                return item.get('Value')
+        return 'TEST123456' # Fallback for test
+
     merchant_req = request.GET.get('merchant_req', '')
     checkout_req = request.GET.get('checkout_req', '')
     is_success = request.GET.get('success', 'true').lower() == 'true'
@@ -608,8 +625,9 @@ def test_mpesa_callback(request):
         } if is_success else {}
     }
     
-    # Manually call callback logic
+    # Imports for models and email utility
     from .models import MpesaPayment, ResturantMpesaPayment, BusBookingMpesaPayment, HotelBookingMpesaPayment
+    from .utils import send_order_confirmation_email # Adjust import path as needed
 
     payment = MpesaPayment.objects.filter(
         merchant_request_id=merchant_req,
@@ -633,20 +651,33 @@ def test_mpesa_callback(request):
     hotel_booking_payment = None
     if not payment and not resturant_payment and not bus_booking_payment:
         hotel_booking_payment = HotelBookingMpesaPayment.objects.filter(
+            merchant_request_id=merchant_req, # Added merchant_req check to match your main view
             checkout_request_id=checkout_req
         ).first()
 
-    response_data = {'processed': False, 'type': None}
+    response_data = {'processed': False, 'type': None, 'mail_sent': False}
     
     if payment:
         response_data['type'] = 'ecommerce'
         payment.raw_callback_data = stk_callback
         if result_code == '0':
             payment.is_successful = True
-            payment.mpesa_receipt_number = 'TEST123456'
+            payment.mpesa_receipt_number = extract_mpesa_receipt(stk_callback)
             payment.order.is_paid = True
             payment.order.status = 'CONFIRMED'
             payment.order.save()
+            
+            # Stock Reduction Logic
+            for order_item in payment.order.items.all():
+                if order_item.variant:
+                    order_item.variant.stock -= order_item.quantity
+                    order_item.variant.save()
+                elif order_item.product:
+                    order_item.product.total_stock -= order_item.quantity
+                    order_item.product.save()
+            
+            send_order_confirmation_email(payment.order, 'ecommerce')
+            response_data['mail_sent'] = True
         else:
             payment.is_successful = False
             payment.order.status = 'CANCELLED'
@@ -661,10 +692,13 @@ def test_mpesa_callback(request):
         resturant_payment.raw_callback_data = stk_callback
         if result_code == '0':
             resturant_payment.is_successful = True
-            resturant_payment.mpesa_receipt_number = 'TEST123456'
+            resturant_payment.mpesa_receipt_number = extract_mpesa_receipt(stk_callback)
             resturant_payment.order.is_paid = True
             resturant_payment.order.status = 'CONFIRMED'
             resturant_payment.order.save()
+            
+            send_order_confirmation_email(resturant_payment.order, 'restaurant')
+            response_data['mail_sent'] = True
         else:
             resturant_payment.is_successful = False
             resturant_payment.order.status = 'CANCELLED'
@@ -679,10 +713,13 @@ def test_mpesa_callback(request):
         bus_booking_payment.raw_callback_data = stk_callback
         if result_code == '0':
             bus_booking_payment.is_successful = True
-            bus_booking_payment.mpesa_receipt_number = 'TEST123456'
+            bus_booking_payment.mpesa_receipt_number = extract_mpesa_receipt(stk_callback)
             bus_booking_payment.booking.is_paid = True
             bus_booking_payment.booking.status = 'CONFIRMED'
             bus_booking_payment.booking.save()
+            
+            send_order_confirmation_email(bus_booking_payment.booking, 'bus')
+            response_data['mail_sent'] = True
         else:
             bus_booking_payment.is_successful = False
             bus_booking_payment.booking.status = 'CANCELLED'
@@ -697,10 +734,13 @@ def test_mpesa_callback(request):
         hotel_booking_payment.raw_callback_data = stk_callback
         if result_code == '0':
             hotel_booking_payment.is_successful = True
-            hotel_booking_payment.mpesa_receipt_number = 'TEST123456'
+            hotel_booking_payment.mpesa_receipt_number = extract_mpesa_receipt(stk_callback)
             hotel_booking_payment.booking.is_paid = True
             hotel_booking_payment.booking.status = 'CONFIRMED'
             hotel_booking_payment.booking.save()
+            
+            send_order_confirmation_email(hotel_booking_payment.booking, 'hotel')
+            response_data['mail_sent'] = True
         else:
             hotel_booking_payment.is_successful = False
             hotel_booking_payment.booking.status = 'CANCELLED'
@@ -714,7 +754,6 @@ def test_mpesa_callback(request):
         return JsonResponse({'error': 'Payment not found'}, status=404)
     
     return JsonResponse(response_data)
-
 
 # ==================== Hotel Booking Views ====================
 

@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from .models import FoodCategory, Food, FoodExtraImage, FoodReview
 from accounts.models import MerchantProfile , MerchantBanner
-
+from orders.models import ResturantOrder, ResturantOrderItem
 
 class FoodReviewSerializer(serializers.ModelSerializer):
     user_name = serializers.CharField(source='user.full_name', read_only=True)
@@ -96,4 +96,33 @@ class CategoryWithFoodSerializer(serializers.ModelSerializer):
     class Meta:
         model = FoodCategory
         fields = ['id', 'name', 'image', 'description', 'foods']
+
+
+
+
+class FoodMinimalSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Food
+        fields = ['id', 'name', 'thumbnail', 'price']
+
+class ResturantOrderItemSerializer(serializers.ModelSerializer):
+    food_details = FoodMinimalSerializer(source='food', read_only=True)
+
+    class Meta:
+        model = ResturantOrderItem
+        fields = ['id', 'food', 'food_details', 'quantity', 'price_at_purchase', 'note']
+
+class ResturantOrderSerializer(serializers.ModelSerializer):
+    items = ResturantOrderItemSerializer(many=True, read_only=True)
+    customer_name = serializers.CharField(source='customer.full_name', read_only=True)
+    customer_phone = serializers.CharField(source='customer.phone_number', read_only=True)
+    address_details = serializers.CharField(source='delivery_address.complete_address', read_only=True) # Adjust based on your UserAddress model fields
+
+    class Meta:
+        model = ResturantOrder
+        fields = [
+            'id', 'order_id', 'customer', 'customer_name', 'customer_phone',
+            'delivery_address', 'address_details', 'total_amount', 
+            'delivery_fee', 'status', 'is_paid', 'items', 'created_at','merchant_otp'
         
+        ]

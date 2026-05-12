@@ -1,12 +1,20 @@
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework import permissions
-        
+from rest_framework.views import APIView       
 from django.db.models import FloatField, ExpressionWrapper, F
 from django.db.models.functions import ACos, Cos, Radians, Sin
 from .models import MerchantProfile
 
 
+class BaseAPIView(APIView):
+    def send_response(self, success=True, message="", data=None, status_code=status.HTTP_200_OK):
+        return Response({
+            "success": success,
+            "message": message,
+            "results": data if success else None,
+            "errors": data if not success else None
+        }, status=status_code)
 
 
 class IsRestaurantMerchant(permissions.BasePermission):

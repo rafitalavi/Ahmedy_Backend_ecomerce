@@ -68,7 +68,8 @@ class ResturantOrder(models.Model):
         PENDING = 'PENDING', 'Pending'
         CONFIRMED = 'CONFIRMED', 'Confirmed'
         PREPARING = 'PREPARING', 'Preparing'
-        READY = 'READY', 'Ready'
+        READY = 'READY', 'Ready',
+        ASSIGNED = 'ASSIGNED', 'Assigned to Delivery'
         ON_THE_WAY = 'ON_THE_WAY', 'On the Way'
         DELIVERED = 'DELIVERED', 'Delivered'
         CANCELLED = 'CANCELLED', 'Cancelled'
@@ -83,6 +84,7 @@ class ResturantOrder(models.Model):
     # Financials
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
     delivery_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    merchant_otp = models.CharField(max_length=6, blank=True, help_text="OTP for the merchant/driver to verify")
     
     status = models.CharField(max_length=20, choices=ResturantOrderStatus.choices, default=ResturantOrderStatus.PENDING)
     delivery_otp = models.CharField(max_length=6, blank=True)
@@ -91,10 +93,21 @@ class ResturantOrder(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     def save(self, *args, **kwargs):
-        if not self.order_id:
-            self.order_id = f"RST-{now().strftime('%Y%m%d')}-{secrets.token_hex(2).upper()}"
-        if not self.delivery_otp:
-            self.delivery_otp = str(secrets.randbelow(899999) + 100000)
+        # .pk is None only when the object is created for the first time
+        if not self.pk:
+            # 1. Generate Order ID
+            if not self.order_id:
+                self.order_id = f"RST-{now().strftime('%Y%m%d')}-{secrets.token_hex(2).upper()}"
+            
+            # 2. Generate OTPs (Only if not already set manually)
+            if not self.delivery_otp:
+                self.delivery_otp = str(secrets.randbelow(899999) + 100000)
+                
+            if not self.merchant_otp:
+                self.merchant_otp = str(secrets.randbelow(899999) + 100000)
+                
+        # If the object already has a .pk, it's an update (like status change).
+        # The code above will be skipped, keeping the original OTPs intact.
         super().save(*args, **kwargs)
 
 class ResturantOrderItem(models.Model):
@@ -110,20 +123,16 @@ class ResturantOrderItem(models.Model):
 class EcommerceFinancialTransaction(models.Model):
     order = models.OneToOneField(EcommerceOrder, on_delete=models.CASCADE, related_name='ledger')
     
-    # 1. Platform Cut (Site Charge from Merchant)
-    # Calculated from your CommissionConfig PERCENTAGE or FIXED
+  
     site_commission_from_merchant = models.DecimalField(max_digits=10, decimal_places=2)
     
-    # 2. Delivery Charge Distribution
-    # The full charge paid by the user
+
     total_delivery_charge = models.DecimalField(max_digits=10, decimal_places=2)
-    # Platform commission on the delivery fee
+
     site_delivery_commission = models.DecimalField(max_digits=10, decimal_places=2)
-    # What the Delivery Boy actually gets (after site cut, if any)
+
     delivery_boy_net_earnings = models.DecimalField(max_digits=10, decimal_places=2)
     
-    # 3. Final Merchant Net
-    # (Subtotal - Site Commission)
     merchant_net_payout = models.DecimalField(max_digits=10, decimal_places=2)
 
 

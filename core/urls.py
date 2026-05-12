@@ -31,6 +31,8 @@ urlpatterns = [
     path('api/address/', include('user_address.urls')),
     path('api/orders/', include('orders.urls')),
     path('api/customer-orders/', include('customer_order_lists.urls')),
+    path('api/locations/', include('user_locations.urls')),
+    path('api/delivery/', include('delivery_app.urls')),
     
     path('api/token/refresh/', TokenRefreshView.as_view()),
     

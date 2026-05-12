@@ -11,8 +11,9 @@ from .views import (
     FoodDetailAPIView,
     CategoryFoodListAPIView,
     FoodReviewAPIView,
-    
-    
+    MerchantOrderListView,
+    MerchantOrderDetailView,
+    MerchantUpdateOrderStatusView,
 )   
 urlpatterns = [
     # Category endpoints
@@ -35,4 +36,12 @@ urlpatterns = [
     
     # Food reviews
     path('food/<uuid:food_id>/reviews/', FoodReviewAPIView.as_view(), name='food-reviews'),
+    
+    
+    #order endpoints
+    path('merchant/orders/', MerchantOrderListView.as_view(), name='merchant-order-list'),
+    
+    # Detail and Status Update for a specific order
+    path('merchant/orders/<str:order_id>/', MerchantOrderDetailView.as_view(), name='merchant-order-detail'),
+    path('merchant/orders/<str:order_id>/update-status/', MerchantUpdateOrderStatusView.as_view(), name='merchant-update-order-status'),
 ]

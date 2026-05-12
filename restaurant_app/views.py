@@ -1,16 +1,18 @@
 from django.shortcuts import render
 from .models import FoodCategory, Food, FoodExtraImage , FoodReview
-from .serializers import FoodCategorySerializer, FoodSerializer, FoodExtraImageSerializer, MerchantProfileSerializer, MerchantBannerSerializer, CategorySerializer, FoodSerializer , CategoryWithFoodSerializer , FoodReviewSerializer, CreateReviewSerializer 
+from .serializers import FoodCategorySerializer, FoodSerializer, FoodExtraImageSerializer, MerchantProfileSerializer, MerchantBannerSerializer, CategorySerializer, FoodSerializer , CategoryWithFoodSerializer , FoodReviewSerializer, CreateReviewSerializer ,ResturantOrderSerializer
 # Create your views here.
 from rest_framework.views import APIView
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
-from .utils import CustomResponseMixin, IsRestaurantMerchant
+from .utils import CustomResponseMixin, IsRestaurantMerchant , BaseAPIView
 from rest_framework import status
 from accounts.models import MerchantProfile
-
+from orders.models import ResturantOrder, ResturantOrderItem
 from rest_framework.permissions import IsAuthenticatedOrReadOnly
-from django.shortcuts import get_object_or_404
+from rest_framework import status, permissions
+from delivery_app.models import DeliveryTask
+from django.db import transaction
 
 class CategoryListCreateView(APIView, CustomResponseMixin):
     permission_classes = [IsAuthenticated, IsRestaurantMerchant]
@@ -321,3 +323,131 @@ class FoodReviewAPIView(APIView):
 # Oreder Management for owener
 
 
+class MerchantOrderListView(BaseAPIView):
+    """
+    Returns a list of PAID orders specifically for the logged-in Merchant.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        # 1. Verify User Role
+        if request.user.role != 'MERCHANT':
+            return self.send_response(
+                success=False, 
+                message="Access denied. Only merchants can view these orders.", 
+                status_code=status.HTTP_403_FORBIDDEN
+            )
+
+        # 2. Filter for orders belonging to this merchant AND are paid
+        orders = ResturantOrder.objects.filter(
+            merchant__user=request.user,
+            is_paid=True  # 👈 Added this filter
+        ).order_by('-created_at')
+
+        # 3. Serialize and Return
+        serializer = ResturantOrderSerializer(orders, many=True)
+        return self.send_response(
+            success=True,
+            message="Merchant paid orders retrieved successfully.",
+            data=serializer.data
+        )
+
+class MerchantOrderDetailView(BaseAPIView):
+    """
+    Detailed view and status update for a single restaurant order.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, order_id):
+        order = ResturantOrder.objects.filter(
+            order_id=order_id, 
+            merchant__user=request.user
+        ).first()
+
+        if not order:
+            return self.send_response(success=False, message="Order not found.", status_code=status.HTTP_404_NOT_FOUND)
+
+        serializer = ResturantOrderSerializer(order)
+        return self.send_response(success=True, data=serializer.data)
+
+    def patch(self, request, order_id):
+        order = ResturantOrder.objects.filter(
+            order_id=order_id, 
+            merchant__user=request.user
+        ).first()
+
+        if not order:
+            return self.send_response(success=False, message="Order not found.", status_code=status.HTTP_404_NOT_FOUND)
+
+        new_status = request.data.get('status')
+        if new_status not in ResturantOrder.ResturantOrderStatus.values:
+            return self.send_response(success=False, message="Invalid status.", status_code=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            old_status = order.status
+            order.status = new_status
+            order.save()
+
+            # Trigger Task Creation when food is READY
+            if new_status == ResturantOrder.ResturantOrderStatus.READY and old_status != 'READY':
+                # Create the delivery task (using get_or_create to prevent duplicates)
+                task, created = DeliveryTask.objects.get_or_create(resturant_order=order)
+                
+                if created:
+                    # Logic for Notification:
+                    # 1. Get all couriers where 'is_available' is True and not currently on a task
+                    # 2. Filter by distance (5km) using GeoDjango or Haversine formula
+                    # 3. send_delivery_notification(available_couriers, task)
+                    pass
+
+        return self.send_response(
+            success=True, 
+            message=f"Order status updated to {new_status}. Delivery task created.",
+            data={"order_id": order.order_id, "status": order.status}
+        )
+        
+class MerchantUpdateOrderStatusView(BaseAPIView):
+    """
+    Merchant updates order status. 
+    If status becomes ON_THE_WAY, the DeliveryTask becomes PICKED_UP.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, order_id):
+        # 1. Get the order and verify ownership
+        order = get_object_or_404(ResturantOrder, order_id=order_id)
+        
+        if order.merchant.user != request.user:
+            return self.send_response(
+                success=False, 
+                message="Unauthorized.", 
+                status_code=status.HTTP_403_FORBIDDEN
+            )
+
+        new_status = request.data.get('status')
+        valid_statuses = [s[0] for s in ResturantOrder.ResturantOrderStatus.choices]
+
+        if new_status not in valid_statuses:
+            return self.send_response(
+                success=False, 
+                message="Invalid status.", 
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 2. Update Order Status
+        order.status = new_status
+        order.save()
+
+        # 3. Synchronize with DeliveryTask
+        # If order is ON_THE_WAY, DeliveryTask must be PICKED_UP
+        if new_status == ResturantOrder.ResturantOrderStatus.ON_THE_WAY:
+            if hasattr(order, 'delivery_job'):
+                task = order.delivery_job
+                task.status = DeliveryTask.TaskStatus.PICKED_UP
+                task.save()
+
+        return self.send_response(
+            success=True,
+            message=f"Order updated to {new_status}.",
+            data={"order_id": order.order_id, "status": order.status}
+        )

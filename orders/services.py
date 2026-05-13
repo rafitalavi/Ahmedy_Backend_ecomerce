@@ -21,6 +21,8 @@ class FinanceService:
     @staticmethod
     def calculate_distance(lat1, lon1, lat2, lon2):
         """Haversine formula to calculate distance in KM."""
+        if lat1 is None or lon1 is None or lat2 is None or lon2 is None:
+            raise ValueError("Missing location coordinates for distance calculation.")
         lat1, lon1, lat2, lon2 = map(radians, [float(lat1), float(lon1), float(lat2), float(lon2)])
         a = sin((lon2 - lon1)/2)**2 + cos(lat1) * cos(lat2) * sin((lat2 - lat1)/2)**2
         return 6371 * 2 * asin(sqrt(a))
@@ -40,6 +42,10 @@ class FinanceService:
     @staticmethod
     def get_delivery_fee(merchant, customer_lat, customer_lon):
         """Calculates fee based on country rates and distance."""
+        if merchant.latitude is None or merchant.longitude is None:
+            return Decimal('0.00')
+        if customer_lat is None or customer_lon is None:
+            return Decimal('0.00')
         try:
             rates = DeliveryRate.objects.get(country=merchant.country, is_active=True)
             dist = FinanceService.calculate_distance(merchant.latitude, merchant.longitude, customer_lat, customer_lon)

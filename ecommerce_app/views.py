@@ -3,8 +3,11 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from django.db.models import Q
+from delivery_app.models import DeliveryTask
+from django.contrib.contenttypes.models import ContentType
 
-
+from orders.models import EcommerceOrder
+from rest_framework import permissions
 from .models import (
     Category, Product, Color, ProductAttribute, 
     AttributeValue, ProductImage, ProductVariant , product_review
@@ -63,18 +66,43 @@ class ProductStepOneAPIView(EcomMerchantBaseView):
             # --- Process Colors ---
             colors_raw = request.data.get('colors', [])
             colors_data = json.loads(colors_raw) if isinstance(colors_raw, str) else colors_raw
-            
+            if isinstance(colors_data, dict):
+                colors_data = [colors_data]
+            if not isinstance(colors_data, list):
+                colors_data = []
+
             for c in (colors_data or []):
+                if isinstance(c, str):
+                    try:
+                        c = json.loads(c)
+                    except ValueError:
+                        continue
+                if not isinstance(c, dict):
+                    continue
+                hex_code = c.get('hex_code')
+                if not hex_code:
+                    continue
                 Color.objects.get_or_create(
-                    hex_code=c.get('hex_code'), 
-                    defaults={'name': c.get('name', c.get('hex_code'))}
+                    hex_code=hex_code,
+                    defaults={'name': c.get('name', hex_code)}
                 )
 
             # --- Process Attributes ---
             attrs_raw = request.data.get('attributes', [])
             attributes_data = json.loads(attrs_raw) if isinstance(attrs_raw, str) else attrs_raw
+            if isinstance(attributes_data, dict):
+                attributes_data = [attributes_data]
+            if not isinstance(attributes_data, list):
+                attributes_data = []
 
             for attr_data in (attributes_data or []):
+                if isinstance(attr_data, str):
+                    try:
+                        attr_data = json.loads(attr_data)
+                    except ValueError:
+                        continue
+                if not isinstance(attr_data, dict):
+                    continue
                 attribute_obj = ProductAttribute.objects.create(
                     product=product, 
                     name=attr_data.get('name')
@@ -121,13 +149,22 @@ class ProductVariantCreateAPIView(EcomMerchantBaseView):
         try:
             data = json.loads(variants_raw) if isinstance(variants_raw, str) else variants_raw
             variants_list = [data] if isinstance(data, dict) else data
-        except:
+        except ValueError:
             return self.send_response(message="Invalid JSON format", status_code=400)
+
+        if not isinstance(variants_list, list):
+            variants_list = []
 
         created_variants = []
         with transaction.atomic():
             for index, v_data in enumerate(variants_list or []):
-                if isinstance(v_data, str): v_data = json.loads(v_data)
+                if isinstance(v_data, str):
+                    try:
+                        v_data = json.loads(v_data)
+                    except ValueError:
+                        continue
+                if not isinstance(v_data, dict):
+                    continue
 
                 variant = ProductVariant.objects.create(
                     product=product,
@@ -359,3 +396,120 @@ class ProductDetailForCustomerAPIView(BaseAPIView):
         serializer = ProductDetailSerializer(product)
         return self.send_response(data=serializer.data)
     
+
+
+
+
+# order list for ecommerce
+# views.py
+
+class EcommerceOrderStatusUpdateView(BaseAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, order_id):
+        order = get_object_or_404(EcommerceOrder, order_id=order_id)
+        new_status = request.data.get('status')
+        user = request.user
+
+        # 1. Basic Validation
+        if new_status not in EcommerceOrder.OrderStatus.values:
+            return self.send_response(
+                success=False,
+                message="Invalid status choice.",
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 2. ROLE-BASED LOGIC
+        
+        # A) MERCHANT PORTION: Processing or Ready
+        if new_status in [EcommerceOrder.OrderStatus.PROCESSING, EcommerceOrder.OrderStatus.READY]:
+            if not (user.is_staff or user == order.merchant.user):
+                return self.send_response(
+                    success=False,
+                    message="Unauthorized: Only the merchant can prepare this order.",
+                    status_code=status.HTTP_403_FORBIDDEN
+                )
+
+        # B) COURIER OR MERCHANT PORTION: Shipped
+        elif new_status == EcommerceOrder.OrderStatus.SHIPPED:
+            is_merchant = user.is_staff or user == order.merchant.user
+            
+            if not is_merchant:
+                # If not the merchant, must be the assigned courier
+                order_ct = ContentType.objects.get_for_model(EcommerceOrder)
+                task = DeliveryTask.objects.filter(
+                    content_type=order_ct,
+                    object_id=order.id, 
+                    courier=user,
+                    status=DeliveryTask.TaskStatus.ACCEPTED
+                ).first()
+
+                if not task:
+                    return self.send_response(
+                        success=False,
+                        message="Only the merchant or the assigned courier can mark this order as Shipped.",
+                        status_code=status.HTTP_403_FORBIDDEN
+                    )
+
+        # 3. SUCCESS: Save and let Signals handle the rest
+        order.status = new_status
+        order.save()
+
+        return self.send_response(
+            success=True,
+            message=f"Order updated to {new_status}.",
+            data={"order_id": order.order_id, "status": order.status}
+        )
+class EcommerceDeliveryStatusPatchView(BaseAPIView):
+    """
+    Courier uses this to mark an item as 'Picked Up' (On the Way).
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, task_id):
+        # 1. Get the task
+        task = get_object_or_404(DeliveryTask, task_id=task_id)
+
+        # 2. Safety Check: Is this an Ecommerce Task?
+        if not hasattr(task.order, 'shipping_address'):
+             return self.send_response(
+                success=False,
+                message="This endpoint is reserved for Ecommerce orders.",
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 3. Safety Check: Is this courier assigned?
+        if task.courier != request.user:
+            return self.send_response(
+                success=False,
+                message="Unauthorized. You are not the assigned courier.",
+                status_code=status.HTTP_403_FORBIDDEN
+            )
+
+        # 4. State Check: Only Accepted tasks can be Shipped
+        if task.status != DeliveryTask.TaskStatus.ACCEPTED:
+             return self.send_response(
+                success=False,
+                message=f"Cannot pick up task in {task.status} status.",
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 5. Execute Patch: Update Order to SHIPPED
+        # Note: Our signal above will handle updating the Task to PICKED_UP automatically
+        order = task.order
+        order.status = EcommerceOrder.OrderStatus.SHIPPED
+        order.save()
+
+        # Refresh task from DB to get the updated status from signal
+        task.refresh_from_db()
+
+        return self.send_response(
+            success=True,
+            message="Package picked up. You are now on the way.",
+            data={
+                "task_id": task.task_id,
+                "order_id": order.order_id,
+                "new_delivery_status": task.status, # 'PICKED_UP'
+                "new_order_status": order.status    # 'SHIPPED'
+            }
+        )

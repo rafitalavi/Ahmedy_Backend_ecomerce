@@ -1,8 +1,9 @@
 from django.db import models
 from django.utils.timezone import now
-from orders.models import ResturantOrder
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
 import secrets
-# Create your models here.
+
 class DeliveryTask(models.Model):
     class TaskStatus(models.TextChoices):
         AVAILABLE = 'AVAILABLE', 'Available for Pickup'
@@ -12,13 +13,12 @@ class DeliveryTask(models.Model):
         CANCELLED = 'CANCELLED', 'Cancelled'
 
     task_id = models.CharField(max_length=25, unique=True, editable=False)
-    resturant_order = models.OneToOneField(
-        ResturantOrder, 
-        on_delete=models.CASCADE, 
-        related_name='delivery_job'
-    )
     
-    # Initially null until a delivery boy assigns it to themselves
+    # Generic Foreign Key Setup
+    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    object_id = models.PositiveIntegerField()
+    order = GenericForeignKey('content_type', 'object_id')
+
     courier = models.ForeignKey(
         'accounts.User', 
         on_delete=models.SET_NULL, 
@@ -28,11 +28,8 @@ class DeliveryTask(models.Model):
     )
 
     status = models.CharField(max_length=20, choices=TaskStatus.choices, default=TaskStatus.AVAILABLE)
-    
-    # Financials: Pulled from your ResturantFinancialTransaction
-    delivery_boy_fee = models.DecimalField(max_digits=10, decimal_places=2, editable=False)
+    delivery_boy_fee = models.DecimalField(max_digits=10, decimal_places=2, editable=False, default=0.00)
 
-    # Timing
     created_at = models.DateTimeField(auto_now_add=True)
     accepted_at = models.DateTimeField(null=True, blank=True)
     delivered_at = models.DateTimeField(null=True, blank=True)
@@ -41,11 +38,14 @@ class DeliveryTask(models.Model):
         if not self.task_id:
             self.task_id = f"TSK-{now().strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
         
-        # Link the pay from the ledger automatically
-        if hasattr(self.resturant_order, 'ledger'):
-            self.delivery_boy_fee = self.resturant_order.ledger.delivery_boy_net_earnings
+        # Financial Logic: Check if it's a Restaurant Order (has ledger) or Ecommerce (direct fee)
+        if self.order and not self.delivery_boy_fee:
+            if hasattr(self.order, 'ledger'):
+                self.delivery_boy_fee = self.order.ledger.delivery_boy_net_earnings
+            else:
+                # Fallback for EcommerceOrder using its own delivery_fee field
+                self.delivery_boy_fee = getattr(self.order, 'delivery_fee', 0)
         
-        # If a courier is assigned for the first time, set the timestamp
         if self.courier and not self.accepted_at:
             self.accepted_at = now()
             self.status = self.TaskStatus.ACCEPTED
@@ -53,15 +53,17 @@ class DeliveryTask(models.Model):
         super().save(*args, **kwargs)
 
     @property
-    def restaurant_address(self):
-        # Accessing the merchant's physical location
-        return self.resturant_order.merchant.shop_address # adjust field name as per your MerchantProfile
+    def pickup_address(self):
+        # Works for both MerchantProfile (Restaurant) and MerchantProfile (Ecommerce)
+        return self.order.merchant.shop_address
 
     @property
-    def customer_address(self):
-        # Accessing the delivery address from the order
-        return self.resturant_order.delivery_address
-    
+    def destination_address(self):
+        # Handles 'delivery_address' for Food or 'shipping_address' for Ecommerce
+        return getattr(self.order, 'delivery_address', getattr(self.order, 'shipping_address', 'N/A'))
+
+    def __str__(self):
+        return f"{self.task_id} - {self.status}"
     
     
 class DeliveryReceipt(models.Model):

@@ -7,7 +7,9 @@ from .models import (
 from user_address.models import UserAddress
 from restaurant_app.models import Food
 from bus_service_app.models import Trip, Seat, TripPoint
-
+from accounts.models import DeliveryProfile
+from django.contrib.contenttypes.models import ContentType
+from delivery_app.models import DeliveryTask
 class EcommerceOrderItemSerializer(serializers.ModelSerializer):
     """Serializes individual items within an order, including variant details."""
     product_name = serializers.ReadOnlyField(source='product.name')
@@ -211,11 +213,23 @@ class MerchantOrderSerializer(serializers.ModelSerializer):
 
     def get_items_count(self, obj):
         return obj.items.count()
+class CourierPublicProfileSerializer(serializers.ModelSerializer):
+    """
+    Shows limited courier info to the merchant (e.g., Name, Photo, Phone).
+    """
+    full_name = serializers.CharField(source='user.full_name')
+    phone_number = serializers.CharField(source='user.phone_number')
+    profile_picture = serializers.ImageField(source='user.profile_picture')
+
+    class Meta:
+        model = DeliveryProfile
+        fields = ['full_name', 'phone_number', 'profile_picture']
 
 class MerchantOrderDetailSerializer(serializers.ModelSerializer):
     items = MerchantOrderItemSerializer(many=True, read_only=True)
     customer_name = serializers.ReadOnlyField(source='customer.full_name')
     customer_phone = serializers.ReadOnlyField(source='customer.phone_number')
+    delivery_details = serializers.SerializerMethodField()
 
     class Meta:
         model = EcommerceOrder
@@ -223,8 +237,27 @@ class MerchantOrderDetailSerializer(serializers.ModelSerializer):
             'id', 'order_id', 'customer_name', 'customer_phone',
             'subtotal', 'delivery_fee', 'total_amount', 'shipping_address',
             'status', 'is_paid', 'receiver_otp', 'merchant_otp', 
-            'created_at', 'items'
+            'created_at', 'items','delivery_details'
         ]
+    def get_delivery_details(self, obj):
+        # 1. Identify the content type for this specific order model
+        content_type = ContentType.objects.get_for_model(obj)
+        
+        # 2. Find the delivery task linked to this order
+        task = DeliveryTask.objects.filter(
+            content_type=content_type, 
+            object_id=obj.id
+        ).first()
+
+        if not task or not task.courier:
+            return None
+
+        # 3. Return the courier's profile and the current delivery status
+        return {
+            "task_id": task.task_id,
+            "status": task.status,
+            "courier": CourierPublicProfileSerializer(task.courier.delivery_profile).data if hasattr(task.courier, 'delivery_profile') else None
+        }
 
 
 # ==================== Hotel Booking Serializers ====================

@@ -48,6 +48,13 @@ class CreateOrderView(BaseAPIView):
       
         address = get_object_or_404(UserAddress, id=address_id, user=user, is_active=True)
 
+        if address.latitude is None or address.longitude is None:
+            return self.send_response(
+                success=False,
+                message="Shipping address must include latitude and longitude.",
+                status_code=400
+            )
+
         merchants = {item.product.merchant for item in cart_items}
         order_results = []
 
@@ -65,6 +72,13 @@ class CreateOrderView(BaseAPIView):
                         subtotal += (price * item.quantity)
                         item_details.append({'cart_item': item, 'price': price})
 
+                    if merchant.latitude is None or merchant.longitude is None:
+                        return self.send_response(
+                            success=False,
+                            message=f"Merchant {merchant.shop_name} has no location coordinates.",
+                            status_code=400
+                        )
+
                     delivery_fee = FinanceService.get_delivery_fee(
                         merchant, 
                         address.latitude, 
@@ -78,7 +92,8 @@ class CreateOrderView(BaseAPIView):
                         subtotal=subtotal,
                         delivery_fee=delivery_fee, 
                         total_amount=subtotal + delivery_fee,
-                        shipping_address=address.full_address  
+                        shipping_address=address.full_address,
+                        delivery_address=address
                     )
 
                     for detail in item_details:

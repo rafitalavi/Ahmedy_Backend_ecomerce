@@ -1,7 +1,7 @@
 from django.shortcuts import get_object_or_404, render
 from rest_framework.views import APIView
 
-from orders.models import ResturantOrder
+from orders.models import ResturantOrder ,EcommerceOrder
 from .models import DeliveryTask
 from .serializers import CurrentWorkSerializer, DeliveryTaskDetailSerializer, DeliveryTaskSerializer ,DeliveryTaskHistorySerializer, DeliveryVerifySerializer
 from .utlis import BaseAPIView ,StandardResultsSetPagination
@@ -37,49 +37,55 @@ class AvailableJobsView(BaseAPIView):
         
         nearby_jobs = []
         for task in all_available:
-            # Assume MerchantProfile has lat/lon
-            merchant_loc = task.resturant_order.merchant
-            dist = calculate_distance(
-                current_loc.latitude, current_loc.longitude,
-                merchant_loc.latitude, merchant_loc.longitude
-            )
-            
-            if dist <= 5.0: # Only show jobs within 5km
-                nearby_jobs.append(task)
+                # Assume MerchantProfile has lat/lon
+                if hasattr(task.order, 'merchant'):
+                    merchant_loc = task.order.merchant
+                    dist = calculate_distance(
+                        current_loc.latitude, current_loc.longitude,
+                        merchant_loc.latitude, merchant_loc.longitude
+                    )
+                    if dist <= 5.0: # Only show jobs within 5km
+                        nearby_jobs.append(task)
 
         serializer = DeliveryTaskSerializer(nearby_jobs, many=True)
         return self.send_response(success=True, data=serializer.data)
-
 class AcceptDeliveryTaskView(BaseAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def patch(self, request, task_id):
-        # 1. Get the task and ensure it's still available
+        # 1. Get the task and ensure it's still available for pickup
         task = get_object_or_404(DeliveryTask, task_id=task_id)
 
         if task.status != DeliveryTask.TaskStatus.AVAILABLE:
             return self.send_response(
                 success=False, 
-                message="This task is no longer available.", 
+                message="This task has already been taken by another courier.", 
                 status_code=status.HTTP_400_BAD_REQUEST
             )
 
-        # 2. Update the Task
+        # 2. Assign the courier and update Task status
         task.courier = request.user
         task.status = DeliveryTask.TaskStatus.ACCEPTED
-        # accepted_at and status are also handled by your model's save() override
-        task.save()
+        task.save() 
 
-        # 3. Synchronize the Restaurant Order Status
-        order = task.resturant_order
-        order.status = ResturantOrder.ResturantOrderStatus.ASSIGNED
-        order.save()
+        # 3. Synchronize the Linked Order Status
+        order = task.order
+        
+        # Check if it is an Ecommerce Order
+        # delivery_app/views.py
 
-        # 4. Return the updated data
+        if isinstance(order, EcommerceOrder):
+            order.status = 'ASSIGNED'
+            order.save()
+        elif isinstance(order, ResturantOrder):
+            order.status = 'ASSIGNED'
+            order.save()
+
+        # 4. Return updated task data using your refactored serializer
         serializer = DeliveryTaskSerializer(task)
         return self.send_response(
             success=True,
-            message="Task accepted successfully. Order status updated to ASSIGNED.",
+            message=f"Task accepted. Order {order.order_id} is now ASSIGNED.",
             data=serializer.data
         )
 
@@ -130,9 +136,6 @@ class CourierActiveWorkView(BaseAPIView):
                 DeliveryTask.TaskStatus.ACCEPTED, 
                 DeliveryTask.TaskStatus.PICKED_UP
             ]
-        ).select_related(
-            'resturant_order__merchant', 
-            'resturant_order__delivery_address'
         ).order_by('-created_at')
 
         # 3. Pagination (using your custom class)

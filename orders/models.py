@@ -12,6 +12,7 @@ class EcommerceOrder(models.Model):
         CONFIRMED = 'CONFIRMED', 'Confirmed'
         PROCESSING = 'PROCESSING', 'Processing'
         READY = 'READY', 'Ready'
+        ASSIGNED = 'ASSIGNED', 'Assigned to Delivery'
         SHIPPED = 'SHIPPED', 'Shipped'
         DELIVERED = 'DELIVERED', 'Delivered'
         CANCELLED = 'CANCELLED', 'Cancelled'
@@ -19,6 +20,7 @@ class EcommerceOrder(models.Model):
     order_id = models.CharField(max_length=20, unique=True, editable=False)
     customer = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='orders')
     merchant = models.ForeignKey('accounts.MerchantProfile', on_delete=models.CASCADE, related_name='orders')
+    delivery_address = models.ForeignKey(UserAddress, on_delete=models.SET_NULL, null=True, blank=True)
     
     # Financial snapshots
     subtotal = models.DecimalField(max_digits=12, decimal_places=2)

@@ -1,6 +1,6 @@
 from django.urls import path
-from .views import (CategoryViewSet , ProductStepOneAPIView ,ProductDetailAPIView , ProductVariantCreateAPIView ,ProductReviewEditAPIView,ProductFullDetailAPIView , ProductEditAPIView , ProductVariantDeleteAPIView , ProductDeleteAPIView , ProductReviewCreateAPIView , ProductReviewsListAPIView,
-                    ProductlistForCustomerAPIView, ProductDetailForCustomerAPIView)
+from .views import (CategoryViewSet,  EcommerceOrderStatusUpdateView , ProductStepOneAPIView ,ProductDetailAPIView , ProductVariantCreateAPIView ,ProductReviewEditAPIView,ProductFullDetailAPIView , ProductEditAPIView , ProductVariantDeleteAPIView , ProductDeleteAPIView , ProductReviewCreateAPIView , ProductReviewsListAPIView,
+                    ProductlistForCustomerAPIView, ProductDetailForCustomerAPIView) 
 
 urlpatterns = [
     path('categories/', CategoryViewSet.as_view(), name='category-list'),
@@ -16,7 +16,7 @@ urlpatterns = [
     path('reviews/<int:review_id>/edit/', ProductReviewEditAPIView.as_view(), name='product-review-edit'),
     path('products/customer/', ProductlistForCustomerAPIView.as_view(), name='product-list-customer'),
     path('products/customer/<int:product_id>/', ProductDetailForCustomerAPIView.as_view(), name='product-detail-customer'),
-    
+    path('delivery/pickup/<str:order_id>/', EcommerceOrderStatusUpdateView.as_view(), name='task-pickup'),
     
 ]
  

@@ -1,6 +1,8 @@
 from rest_framework import serializers
+
+from delivery_app.models import DeliveryTask
 from .models import FoodCategory, Food, FoodExtraImage, FoodReview
-from accounts.models import MerchantProfile , MerchantBanner
+from accounts.models import DeliveryProfile, MerchantProfile , MerchantBanner
 from orders.models import ResturantOrder, ResturantOrderItem
 
 class FoodReviewSerializer(serializers.ModelSerializer):
@@ -112,17 +114,42 @@ class ResturantOrderItemSerializer(serializers.ModelSerializer):
         model = ResturantOrderItem
         fields = ['id', 'food', 'food_details', 'quantity', 'price_at_purchase', 'note']
 
+
+class CourierSummarySerializer(serializers.ModelSerializer):
+    """Simple serializer to show courier details to the merchant."""
+    phone_number = serializers.CharField(source='user.phone_number')
+    full_name = serializers.CharField(source='user.full_name')
+    profile_picture = serializers.ImageField(source='user.profile_picture')
+
+    class Meta:
+        model = DeliveryProfile
+        fields = ['full_name', 'phone_number', 'profile_picture']
+
 class ResturantOrderSerializer(serializers.ModelSerializer):
     items = ResturantOrderItemSerializer(many=True, read_only=True)
     customer_name = serializers.CharField(source='customer.full_name', read_only=True)
     customer_phone = serializers.CharField(source='customer.phone_number', read_only=True)
     address_details = serializers.CharField(source='delivery_address.complete_address', read_only=True) # Adjust based on your UserAddress model fields
-
+    delivery_boy = serializers.SerializerMethodField()
     class Meta:
         model = ResturantOrder
         fields = [
             'id', 'order_id', 'customer', 'customer_name', 'customer_phone',
             'delivery_address', 'address_details', 'total_amount', 
-            'delivery_fee', 'status', 'is_paid', 'items', 'created_at','merchant_otp'
+            'delivery_fee', 'status', 'is_paid', 'items', 'created_at','merchant_otp','delivery_boy'
         
         ]
+    def get_delivery_boy(self, obj):
+        # Find the task associated with this order
+        from django.contrib.contenttypes.models import ContentType
+        content_type = ContentType.objects.get_for_model(obj)
+        
+        task = DeliveryTask.objects.filter(
+            content_type=content_type, 
+            object_id=obj.id
+        ).first()
+
+        if task and task.courier:
+            # Return the profile of the courier who accepted the task
+            return CourierSummarySerializer(task.courier.delivery_profile).data
+        return None

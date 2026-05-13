@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from .models import DeliveryTask, DeliveryReceipt
-from orders.models import ResturantOrder
+from orders.models import ResturantOrder, EcommerceOrder
 from accounts.models import MerchantProfile
 from user_address.models import UserAddress
 from rest_framework import serializers
@@ -69,27 +69,30 @@ class ResturantOrderMiniSerializer(serializers.ModelSerializer):
 from rest_framework import serializers
 
 class DeliveryTaskSerializer(serializers.ModelSerializer):
-    delivery_address = OrderAddressSerializer(source='resturant_order.delivery_address', read_only=True)
-    merchant = MerchantMiniSerializer(source='resturant_order.merchant', read_only=True)
-    
-    # Custom field to show the amount with currency
+    # Using the properties from our refactored model
+    pickup_address = serializers.ReadOnlyField() 
+    destination_address = serializers.ReadOnlyField()
+    order_type = serializers.SerializerMethodField()
     formatted_earnings = serializers.SerializerMethodField()
 
     class Meta:
         model = DeliveryTask
         fields = [
             'task_id', 
+            'order_type',
             'status', 
             'delivery_boy_fee', 
-            'formatted_earnings', # 👈 Added this
-            'delivery_address', 
-            'merchant', 
+            'formatted_earnings',
+            'pickup_address', 
+            'destination_address', 
             'created_at'
         ]
 
+    def get_order_type(self, obj):
+        # Returns 'resturantorder' or 'ecommerceorder'
+        return obj.content_type.model
+
     def get_formatted_earnings(self, obj):
-        # Assuming you have currency info in your related models
-        # You can hardcode your currency or pull it from the restaurant/order
         return f"৳{obj.delivery_boy_fee}"
 class DeliveryReceiptSerializer(serializers.ModelSerializer):
     class Meta:
@@ -141,18 +144,14 @@ class DeliveryTaskHistorySerializer(serializers.ModelSerializer):
 
 class DeliveryTaskDetailSerializer(serializers.ModelSerializer):
     # Nested information
-    merchant_details = MerchantMiniSerializer(source='resturant_order.merchant', read_only=True)
-    customer_details = OrderAddressSerializer(source='resturant_order.delivery_address', read_only=True)
-    
-    # Customer and order metadata
-    customer_name = serializers.CharField(source='resturant_order.customer.full_name', read_only=True)
-    customer_phone = serializers.CharField(source='resturant_order.customer.phone_number', read_only=True)
+    merchant_details = serializers.SerializerMethodField()
+    customer_details = serializers.SerializerMethodField()
+    customer_name = serializers.SerializerMethodField()
+    customer_phone = serializers.SerializerMethodField()
     order_items = serializers.SerializerMethodField()
-    total_bill = serializers.DecimalField(source='resturant_order.total_amount', max_digits=10, decimal_places=2, read_only=True)
-    
-    # Verification codes
-    merchant_otp = serializers.CharField(source='resturant_order.merchant_otp', read_only=True)
-    delivery_otp = serializers.CharField(source='resturant_order.delivery_otp', read_only=True)
+    total_bill = serializers.SerializerMethodField()
+    merchant_otp = serializers.SerializerMethodField()
+    delivery_otp = serializers.SerializerMethodField()
 
     class Meta:
         model = DeliveryTask
@@ -171,47 +170,114 @@ class DeliveryTaskDetailSerializer(serializers.ModelSerializer):
             'delivery_otp'
         ]
 
+    def get_merchant_details(self, obj):
+        order = obj.order
+        if hasattr(order, 'merchant'):
+            return MerchantMiniSerializer(order.merchant).data
+        return None
+
+    def get_customer_details(self, obj):
+        order = obj.order
+        if hasattr(order, 'delivery_address'):
+            return OrderAddressSerializer(order.delivery_address).data
+        return None
+
+    def get_customer_name(self, obj):
+        order = obj.order
+        if hasattr(order, 'customer') and hasattr(order.customer, 'full_name'):
+            return order.customer.full_name
+        return None
+
+    def get_customer_phone(self, obj):
+        order = obj.order
+        if hasattr(order, 'customer') and hasattr(order.customer, 'phone_number'):
+            return order.customer.phone_number
+        return None
+
     def get_order_items(self, obj):
-        """
-        Fetches items from ResturantOrderItem. 
-        Uses 'food' field instead of 'product'.
-        """
-        order = obj.resturant_order
-        items = order.items.all()
-        return [
-            {
-                "name": item.food.name, 
-                "quantity": item.quantity,
-                "note": item.note  # Added the chef note field from your model
-            } 
-            for item in items
-        ]
+        order = obj.order
+        # For ResturantOrder
+        if hasattr(order, 'items'):
+            items = order.items.all()
+            if hasattr(order, 'resturantorderitem_set') or hasattr(order, 'items'):
+                return [
+                    {"name": getattr(item, 'food', getattr(item, 'product', None)).name if hasattr(item, 'food') or hasattr(item, 'product') else None,
+                     "quantity": item.quantity}
+                    for item in items
+                ]
+        return []
+
+    def get_total_bill(self, obj):
+        order = obj.order
+        if hasattr(order, 'total_amount'):
+            return order.total_amount
+        return None
+
+    def get_merchant_otp(self, obj):
+        order = obj.order
+        return getattr(order, 'merchant_otp', None)
+
+    def get_delivery_otp(self, obj):
+        order = obj.order
+        return getattr(order, 'delivery_otp', None)
 
     def to_representation(self, instance):
-        """
-        Security: Hide the delivery_otp until the courier marks the order as PICKED_UP.
-        """
+        # Security: Hide the delivery_otp until the courier marks the order as PICKED_UP.
         data = super().to_representation(instance)
-        
-        # Prevent courier from seeing customer OTP while still at the restaurant
         if instance.status != 'PICKED_UP' and instance.status != 'DELIVERED':
             data['delivery_otp'] = "********"
-            
         return data
     
 class CurrentWorkSerializer(serializers.ModelSerializer):
-    # Merchant Details (Pickup)
-    merchant_name = serializers.CharField(source='resturant_order.merchant.shop_name', read_only=True)
-    merchant_address = serializers.CharField(source='resturant_order.merchant.full_address', read_only=True)
-    merchant_lat = serializers.DecimalField(source='resturant_order.merchant.latitude', max_digits=9, decimal_places=6, read_only=True)
-    merchant_long = serializers.DecimalField(source='resturant_order.merchant.longitude', max_digits=9, decimal_places=6, read_only=True)
+    merchant_name = serializers.SerializerMethodField()
+    merchant_address = serializers.SerializerMethodField()
+    merchant_lat = serializers.SerializerMethodField()
+    merchant_long = serializers.SerializerMethodField()
 
-    # Customer Details (Drop-off)
-    customer_address = serializers.CharField(source='resturant_order.delivery_address.full_address', read_only=True)
-    customer_lat = serializers.DecimalField(source='resturant_order.delivery_address.latitude', max_digits=9, decimal_places=6, read_only=True)
-    customer_long = serializers.DecimalField(source='resturant_order.delivery_address.longitude', max_digits=9, decimal_places=6, read_only=True)
-    
-    order_id = serializers.CharField(source='resturant_order.order_id', read_only=True)
+    customer_address = serializers.SerializerMethodField()
+    customer_lat = serializers.SerializerMethodField()
+    customer_long = serializers.SerializerMethodField()
+    order_id = serializers.SerializerMethodField()
+
+    def get_merchant_name(self, obj):
+        merchant = getattr(obj.order, 'merchant', None)
+        return getattr(merchant, 'shop_name', None)
+
+    def get_merchant_address(self, obj):
+        merchant = getattr(obj.order, 'merchant', None)
+        if not merchant:
+            return None
+        parts = [merchant.house_no, merchant.road_street, merchant.area_locality, merchant.city]
+        return ", ".join([p for p in parts if p])
+
+    def get_merchant_lat(self, obj):
+        merchant = getattr(obj.order, 'merchant', None)
+        return getattr(merchant, 'latitude', None)
+
+    def get_merchant_long(self, obj):
+        merchant = getattr(obj.order, 'merchant', None)
+        return getattr(merchant, 'longitude', None)
+
+    def get_customer_address(self, obj):
+        order = obj.order
+        if hasattr(order, 'delivery_address') and order.delivery_address:
+            return order.delivery_address.full_address
+        return getattr(order, 'shipping_address', None)
+
+    def get_customer_lat(self, obj):
+        order = obj.order
+        if hasattr(order, 'delivery_address') and order.delivery_address:
+            return order.delivery_address.latitude
+        return None
+
+    def get_customer_long(self, obj):
+        order = obj.order
+        if hasattr(order, 'delivery_address') and order.delivery_address:
+            return order.delivery_address.longitude
+        return None
+
+    def get_order_id(self, obj):
+        return getattr(obj.order, 'order_id', None)
 
     class Meta:
         model = DeliveryTask
@@ -230,29 +296,43 @@ class DeliveryVerifySerializer(serializers.Serializer):
 
     def validate_otp(self, value):
         task = self.context.get('task')
-        # Check against the OTP stored in the RestaurantOrder
-        if value != task.resturant_order.delivery_otp:
+        order = task.order
+
+        # Restaurant uses 'delivery_otp', Ecommerce uses 'receiver_otp'
+        if isinstance(order, ResturantOrder):
+            otp_value = order.delivery_otp
+        elif isinstance(order, EcommerceOrder):
+            otp_value = order.receiver_otp
+        else:
+            otp_value = None
+
+        if not otp_value or value != otp_value:
             raise serializers.ValidationError("Invalid OTP code. Please verify with the customer.")
         return value
 
     def save(self):
         task = self.context.get('task')
-        order = task.resturant_order
-        otp = self.validated_data['otp']
+        order = task.order
         photo = self.validated_data.get('delivery_photo')
-        receiver = self.validated_data.get('receiver_name', order.customer.full_name)
+        receiver = self.validated_data.get('receiver_name', None)
+        if receiver is None and hasattr(order, 'customer'):
+            receiver = order.customer.full_name
 
         with transaction.atomic():
-            # 1. Update Restaurant Order
-            order.status = ResturantOrder.ResturantOrderStatus.DELIVERED
-            order.save()
+            # Update order status based on type
+            if isinstance(order, ResturantOrder):
+                order.status = ResturantOrder.ResturantOrderStatus.DELIVERED
+                order.save()
+            elif isinstance(order, EcommerceOrder):
+                order.status = EcommerceOrder.OrderStatus.DELIVERED
+                order.save()
 
-            # 2. Update Delivery Task
+            # Mark delivery task as completed
             task.status = DeliveryTask.TaskStatus.DELIVERED
             task.delivered_at = now()
             task.save()
 
-            # 3. Create/Update Receipt
+            # Create/Update Receipt
             receipt, created = DeliveryReceipt.objects.update_or_create(
                 task=task,
                 defaults={

@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     'customer_order_lists',
     'user_locations',
     'delivery_app',
+    'notifications_app',
 ]
 
 MIDDLEWARE = [

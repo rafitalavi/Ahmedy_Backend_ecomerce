@@ -1,23 +1,5 @@
-"""
-ASGI config for core project.
+# core/asgi.py
 
-It exposes the ASGI callable as a module-level variable named ``application``.
-
-For more information on this file, see
-https://docs.djangoproject.com/en/6.0/howto/deployment/asgi/
-"""
-
-# import os
-
-# from django.core.asgi import get_asgi_application
-
-# os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
-
-# application = get_asgi_application()
-
-
-# your_project_name/asgi.py
-# checkout/middleware.py
 import os
 import django
 from django.conf import settings
@@ -27,13 +9,14 @@ from django.contrib.staticfiles.handlers import ASGIStaticFilesHandler
 # 1. Set the settings module first
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
 
-# 2. Initialize Django (This loads the apps and settings)
+# 2. Initialize Django
 django.setup()
 
 # 3. Import everything else AFTER django.setup()
 from channels.routing import ProtocolTypeRouter, URLRouter
 from checkout.middleware import JWTAuthMiddleware 
 import checkout.routing
+import notifications_app.routing  # <--- ADD THIS IMPORT HERE
 
 http_application = get_asgi_application()
 
@@ -44,7 +27,9 @@ application = ProtocolTypeRouter({
     "http": http_application,
     "websocket": JWTAuthMiddleware(
         URLRouter(
-            checkout.routing.websocket_urlpatterns
+            # Combine the routing lists using the imported modules
+            checkout.routing.websocket_urlpatterns +
+            notifications_app.routing.websocket_urlpatterns
         )
     ),
 })

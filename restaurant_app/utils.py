@@ -6,6 +6,16 @@ from django.db.models import FloatField, ExpressionWrapper, F
 from django.db.models.functions import ACos, Cos, Radians, Sin
 from .models import MerchantProfile
 
+from math import radians, cos, sin, asin, sqrt
+
+def calculate_distance(lat1, lon1, lat2, lon2):
+    # Haversine formula to find distance in KM
+    R = 6371 
+    dlat = radians(lat2 - lat1)
+    dlon = radians(lon2 - lon1)
+    a = sin(dlat/2)**2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlon/2)**2
+    return R * 2 * asin(sqrt(a))
+
 
 class BaseAPIView(APIView):
     def send_response(self, success=True, message="", data=None, status_code=status.HTTP_200_OK):

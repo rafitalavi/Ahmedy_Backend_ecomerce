@@ -76,6 +76,7 @@ INSTALLED_APPS = [
     'user_locations',
     'delivery_app',
     'notifications_app',
+    'withdrawal_app',
 ]
 
 MIDDLEWARE = [
@@ -206,6 +207,10 @@ CELERY_BEAT_SCHEDULE = {
     'update-bus-trips-every-minute': {
         'task': 'bus_service_app.tasks.manage_trip_status_lifecycle',
         'schedule': 60.0, # Every 1 minute
+    },
+    'auto-complete-bookings-every-hour': {
+        'task': 'orders.tasks.auto_complete_bookings',
+        'schedule': 3600.0, # Every 1 hour
     },
 }
 

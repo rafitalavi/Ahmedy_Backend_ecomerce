@@ -1,6 +1,6 @@
 from django.shortcuts import get_object_or_404, render
 from rest_framework.views import APIView
-
+from django.db import transaction
 from orders.models import ResturantOrder ,EcommerceOrder
 from .models import DeliveryTask
 from .serializers import CurrentWorkSerializer, DeliveryTaskDetailSerializer, DeliveryTaskSerializer ,DeliveryTaskHistorySerializer, DeliveryVerifySerializer
@@ -8,7 +8,6 @@ from .utlis import BaseAPIView ,StandardResultsSetPagination
 from user_locations.models import DeliveryLiveLocation
 from rest_framework import permissions
 from django.db.models import Q
-# Create your views here.
 from math import radians, cos, sin, asin, sqrt
 from rest_framework import status
 
@@ -53,41 +52,62 @@ class AcceptDeliveryTaskView(BaseAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def patch(self, request, task_id):
-        # 1. Get the task and ensure it's still available for pickup
         task = get_object_or_404(DeliveryTask, task_id=task_id)
 
         if task.status != DeliveryTask.TaskStatus.AVAILABLE:
+            return self.send_response(success=False, message="Task already taken.", status_code=400)
+
+        with transaction.atomic():
+            # 1. Update Task
+            task.courier = request.user
+            task.status = DeliveryTask.TaskStatus.ACCEPTED
+            task.save() # This triggers the 'ACCEPTED' notification in signals.py
+
+            # 2. Update Linked Order
+            order = task.order
+            if order:
+                order.status = 'ASSIGNED' # Or use your Choice enum
+                order.save() 
+
+        serializer = DeliveryTaskSerializer(task)
+        return self.send_response(success=True, message="Task accepted.", data=serializer.data)
+
+class CancelDeliveryTaskView(BaseAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, task_id):
+       
+        task = get_object_or_404(DeliveryTask, task_id=task_id, courier=request.user)
+
+        if task.status not in [DeliveryTask.TaskStatus.ACCEPTED, DeliveryTask.TaskStatus.PICKED_UP]:
             return self.send_response(
                 success=False, 
-                message="This task has already been taken by another courier.", 
+                message="Cannot cancel a task that is already delivered or available.",
                 status_code=status.HTTP_400_BAD_REQUEST
             )
 
-        # 2. Assign the courier and update Task status
-        task.courier = request.user
-        task.status = DeliveryTask.TaskStatus.ACCEPTED
-        task.save() 
+        with transaction.atomic():
+           
+            TaskActivityLog.objects.create(
+                task=task,
+                courier=request.user,
+                action=TaskActivityLog.ActionType.CANCELED,
+                reason=request.data.get('reason', 'Courier opted out')
+            )
 
-        # 3. Synchronize the Linked Order Status
-        order = task.order
-        
-        # Check if it is an Ecommerce Order
-        # delivery_app/views.py
+           
+            task.status = DeliveryTask.TaskStatus.AVAILABLE
+            task.courier = None  
+            task.accepted_at = None 
+            task.save()
 
-        if isinstance(order, EcommerceOrder):
-            order.status = 'ASSIGNED'
-            order.save()
-        elif isinstance(order, ResturantOrder):
-            order.status = 'ASSIGNED'
-            order.save()
+           
+            order = task.order
+            if order:
+                order.status = 'READY' 
+                order.save()
 
-        # 4. Return updated task data using your refactored serializer
-        serializer = DeliveryTaskSerializer(task)
-        return self.send_response(
-            success=True,
-            message=f"Task accepted. Order {order.order_id} is now ASSIGNED.",
-            data=serializer.data
-        )
+        return self.send_response(success=True, message="Task returned to the available pool.")
 
 
 class DeliveryJobDetailView(BaseAPIView):
@@ -162,10 +182,10 @@ class VerifyDeliveryOTPView(BaseAPIView):
         # Ensure only the assigned courier can verify
         task = get_object_or_404(DeliveryTask, task_id=task_id, courier=request.user)
 
-        if task.status != DeliveryTask.TaskStatus.PICKED_UP:
+        if task.status not in [DeliveryTask.TaskStatus.ACCEPTED, DeliveryTask.TaskStatus.PICKED_UP]:
             return self.send_response(
                 success=False, 
-                message="Only orders that are 'Picked Up' can be verified.", 
+                message="Only orders that are 'Accepted' or 'Picked Up' can be verified.", 
                 status_code=status.HTTP_400_BAD_REQUEST
             )
 
@@ -175,11 +195,12 @@ class VerifyDeliveryOTPView(BaseAPIView):
         )
 
         if serializer.is_valid():
-            serializer.save()
+            task = serializer.save()
+            msg = "Delivery completed successfully!" if task.status == DeliveryTask.TaskStatus.DELIVERED else "Order picked up successfully!"
             return self.send_response(
                 success=True, 
-                message="Delivery completed successfully!",
-                data={"status": "DELIVERED"}
+                message=msg,
+                data={"status": task.status}
             )
         
         return self.send_response(
@@ -194,47 +215,43 @@ class CompletedDeliveryListView(BaseAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        # 1. Filter Queryset for both Delivered and Cancelled statuses
+        user = request.user
+
+        canceled_task_ids = TaskActivityLog.objects.filter(
+            courier=user, 
+            action='CANCELED'
+        ).values_list('task_id', flat=True)
+
         queryset = DeliveryTask.objects.filter(
-            status__in=[
-                DeliveryTask.TaskStatus.DELIVERED, 
-                DeliveryTask.TaskStatus.CANCELLED
-            ]
+            Q(courier=user, status=DeliveryTask.TaskStatus.DELIVERED) |
+            Q(id__in=canceled_task_ids)
         ).order_by('-delivered_at', '-created_at')
 
-        # 2. Extract params (FIXED: query_params instead of query_param)
         search_query = request.query_params.get('search')
         status_filter = request.query_params.get('status')
 
-        # 3. Apply optional filtering
         if search_query:
             queryset = queryset.filter(task_id__icontains=search_query)
+        
+
         if status_filter:
             queryset = queryset.filter(status=status_filter)
 
-        # 4. Handle Pagination
         paginator = StandardResultsSetPagination()
         page = paginator.paginate_queryset(queryset, request)
         
         if page is not None:
-            # We serialize the specific page, not the whole queryset
             serializer = DeliveryTaskHistorySerializer(page, many=True)
-            
-            # Formulating the paginated response data
-            paginated_data = {
-                "count": paginator.page.paginator.count,
-                "total_pages": paginator.page.paginator.num_pages,
-                "current_page": paginator.page.number,
-                "next": paginator.get_next_link(),
-                "previous": paginator.get_previous_link(),
-                "tasks": serializer.data
-            }
             return self.send_response(
                 success=True, 
-                message="Completed tasks retrieved.", 
-                data=paginated_data
+                message="History retrieved.", 
+                data={
+                    "count": paginator.page.paginator.count,
+                    "tasks": serializer.data,
+                    "next": paginator.get_next_link(),
+                    "previous": paginator.get_previous_link()
+                }
             )
 
-        # Fallback for empty results or if pagination fails
         serializer = DeliveryTaskHistorySerializer(queryset, many=True)
         return self.send_response(success=True, data=serializer.data)

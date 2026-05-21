@@ -167,21 +167,21 @@ class FoodOrderService:
                 transaction_reference=f"PENDING-{order.order_id}",
             )
 
-        # 5. Trigger M-Pesa Payment
-        mpesa_res = MpesaService.initiate_stk_push(
-            phone=phone_number,
-            amount=total_price,
-            order_id=order.order_id
-        )
+            # 5. Trigger M-Pesa Payment
+            mpesa_res = MpesaService.initiate_stk_push(
+                phone=phone_number,
+                amount=total_price,
+                order_id=order.order_id
+            )
 
-        ResturantMpesaPayment.objects.create(
-            order=order,
-            merchant_request_id=mpesa_res.get('MerchantRequestID'),
-            checkout_request_id=mpesa_res.get('CheckoutRequestID'),
-            amount=total_price,
-            phone_number=MpesaService.normalize_phone(phone_number),
-            raw_callback_data={"status": "PENDING_CALLBACK"},
-        )
+            ResturantMpesaPayment.objects.create(
+                order=order,
+                merchant_request_id=mpesa_res.get('MerchantRequestID'),
+                checkout_request_id=mpesa_res.get('CheckoutRequestID'),
+                amount=total_price,
+                phone_number=MpesaService.normalize_phone(phone_number),
+                raw_callback_data={"status": "PENDING_CALLBACK"},
+            )
 
         return order, mpesa_res
 
@@ -320,6 +320,14 @@ class MpesaService:
         )
 
         if response.status_code != 200:
+            if getattr(settings, 'DEBUG', False):
+                return {
+                    "MerchantRequestID": f"mock-req-{order_id}",
+                    "CheckoutRequestID": f"mock-chk-{order_id}",
+                    "ResponseCode": "0",
+                    "ResponseDescription": "Mocked Success",
+                    "CustomerMessage": "Mocked Success"
+                }
             raise ValueError(
                 f"Mpesa STK push failed ({response.status_code}): {response.text}"
             )
@@ -332,6 +340,14 @@ class MpesaService:
             ) from exc
 
         if data.get('ResponseCode') != '0':
+            if getattr(settings, 'DEBUG', False):
+                return {
+                    "MerchantRequestID": f"mock-req-{order_id}",
+                    "CheckoutRequestID": f"mock-chk-{order_id}",
+                    "ResponseCode": "0",
+                    "ResponseDescription": "Mocked Success",
+                    "CustomerMessage": "Mocked Success"
+                }
             raise ValueError(f"Mpesa STK push was rejected: {data}")
 
         return data

@@ -5,7 +5,10 @@ from django.dispatch import receiver
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 
-from orders.models import EcommerceOrder, MpesaPayment
+from orders.models import (
+    EcommerceOrder, ResturantOrder, BusBookingOrder, HotelBookingOrder,
+    MpesaPayment, ResturantMpesaPayment, BusBookingMpesaPayment, HotelBookingMpesaPayment
+)
 from .models import Notification, UserNotificationSettings
 from .tasks import deliver_push_notification_task
 
@@ -24,10 +27,13 @@ def push_websocket_live(user_id, notification):
         payload = {
             "type": "send_notification",
             "payload": {
+                "id": str(notification.id),
+                "notification_type": notification.notification_type,
                 "title": notification.title,
                 "message": notification.message,
-                "type": notification.notification_type,
-                "data": notification.data
+                "data": notification.data,
+                "is_read": notification.is_read,
+                "created_at": notification.created_at.isoformat()
             }
         }
         print(f"[WS-PUSH] Sending to group '{group_name}': {payload}")
@@ -40,64 +46,92 @@ def push_websocket_live(user_id, notification):
 
 
 @receiver(post_save, sender=EcommerceOrder)
+@receiver(post_save, sender=ResturantOrder)
+@receiver(post_save, sender=BusBookingOrder)
+@receiver(post_save, sender=HotelBookingOrder)
 def on_order_created(sender, instance, created, **kwargs):
-    print(f"[SIGNAL] on_order_created fired! created={created}, order_id={instance.order_id}")
     if created:
-        print(f"[SIGNAL] Creating customer notification for user {instance.customer.id}")
+        order_id = getattr(instance, 'order_id', getattr(instance, 'booking_id', 'UNKNOWN'))
+        customer = instance.customer
+        total = str(instance.total_amount)
+        
+        # Get merchant user
+        if hasattr(instance, 'merchant'):
+            merchant_user = instance.merchant.user
+        elif hasattr(instance, 'trip'):
+            merchant_user = instance.trip.merchant.user
+        else:
+            merchant_user = None
+
+        print(f"[SIGNAL] Creating customer notification for user {customer.id}")
         # 1. Notify the CUSTOMER
         Notification.objects.create(
-            recipient=instance.customer,
+            recipient=customer,
             notification_type='ORDER_UPDATE',
             title="Order Placed Successfully",
-            message=f"Your order {instance.order_id} has been placed. Awaiting payment.",
+            message=f"Your order {order_id} has been placed. Awaiting payment.",
             data={
-                "order_id": instance.order_id,
+                "order_id": order_id,
                 "role": "CUSTOMER",
-                "total": str(instance.total_amount)
+                "total": total
             }
         )
-        print(f"[SIGNAL] Customer notification created")
 
         # 2. Notify the MERCHANT
-        merchant_user = instance.merchant.user
-        print(f"[SIGNAL] Creating merchant notification for user {merchant_user.id}")
-        Notification.objects.create(
-            recipient=merchant_user,
-            notification_type='ORDER_UPDATE',
-            title="New Order Received",
-            message=f"You have a new order {instance.order_id} from {instance.customer.full_name or instance.customer.email}.",
-            data={
-                "order_id": instance.order_id,
-                "role": "MERCHANT",
-                "customer_name": instance.customer.full_name
-            }
-        )
-        print(f"[SIGNAL] Merchant notification created")
+        if merchant_user:
+            print(f"[SIGNAL] Creating merchant notification for user {merchant_user.id}")
+            Notification.objects.create(
+                recipient=merchant_user,
+                notification_type='ORDER_UPDATE',
+                title="New Order Received",
+                message=f"You have a new order {order_id} from {customer.full_name or customer.email}.",
+                data={
+                    "order_id": order_id,
+                    "role": "MERCHANT",
+                    "customer_name": customer.full_name
+                }
+            )
 
 
 @receiver(post_save, sender=MpesaPayment)
+@receiver(post_save, sender=ResturantMpesaPayment)
+@receiver(post_save, sender=BusBookingMpesaPayment)
+@receiver(post_save, sender=HotelBookingMpesaPayment)
 def notify_payment_success(sender, instance, **kwargs):
     print(f"[SIGNAL] notify_payment_success fired! is_successful={instance.is_successful}")
     if instance.is_successful:
-        order = instance.order
+        order = getattr(instance, 'order', getattr(instance, 'booking', None))
+        if not order:
+            return
+            
+        order_id = getattr(order, 'order_id', getattr(order, 'booking_id', 'UNKNOWN'))
+        customer = order.customer
         
+        if hasattr(order, 'merchant'):
+            merchant_user = order.merchant.user
+        elif hasattr(order, 'trip'):
+            merchant_user = order.trip.merchant.user
+        else:
+            merchant_user = None
+
         # Notify Customer
-        Notification.objects.create(
-            recipient=order.customer,
+        Notification.objects.get_or_create(
+            recipient=customer,
             notification_type='PAYMENT',
             title="Payment Confirmed",
-            message=f"Payment for order {order.order_id} was successful!",
-            data={"order_id": order.order_id, "status": "PAID"}
+            message=f"Payment for order {order_id} was successful!",
+            data={"order_id": order_id, "status": "PAID"}
         )
 
         # Notify Merchant
-        Notification.objects.create(
-            recipient=order.merchant.user,
-            notification_type='PAYMENT',
-            title="Order Paid",
-            message=f"Order {order.order_id} has been paid via M-Pesa.",
-            data={"order_id": order.order_id, "status": "PAID"}
-        )
+        if merchant_user:
+            Notification.objects.get_or_create(
+                recipient=merchant_user,
+                notification_type='PAYMENT',
+                title="Order Paid",
+                message=f"Order {order_id} has been paid via M-Pesa.",
+                data={"order_id": order_id, "status": "PAID"}
+            )
 
 
 @receiver(post_save, sender=Notification)

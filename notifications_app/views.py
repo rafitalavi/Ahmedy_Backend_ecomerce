@@ -1,9 +1,12 @@
 from rest_framework.permissions import IsAuthenticated
-from .models import Notification , UserNotificationSettings
-from .serializers import NotificationSerializer , UserNotificationSettingsSerializer
+from .models import Notification, UserNotificationSettings
+from .serializers import NotificationSerializer
 from .utils import BaseAPIView, StandardResultsSetPagination
 from rest_framework import status
 from django.shortcuts import get_object_or_404
+
+from .serializers import UserNotificationSettingsSerializer
+
 
 class NotificationSettingsView(BaseAPIView):
     permission_classes = [IsAuthenticated]
@@ -40,6 +43,7 @@ class NotificationSettingsView(BaseAPIView):
             message=f"Notifications {status_text} successfully", 
             data=serializer.data
         )
+
 
 class NotificationListView(BaseAPIView):
     """
@@ -84,13 +88,13 @@ class NotificationDetailView(BaseAPIView):
     """
     permission_classes = [IsAuthenticated]
 
-    def patch(self, request, notification_id):
-        notification = get_object_or_404(Notification, id=notification_id, recipient=request.user)
+    def patch(self, request, pk):
+        notification = get_object_or_404(Notification, id=pk, recipient=request.user)
         notification.is_read = True
         notification.save()
         return self.send_response(success=True, message="Notification marked as read")
 
-    def delete(self, request, notification_id):
-        notification = get_object_or_404(Notification, id=notification_id, recipient=request.user)
+    def delete(self, request, pk):
+        notification = get_object_or_404(Notification, id=pk, recipient=request.user)
         notification.delete()
         return self.send_response(success=True, message="Notification deleted", status_code=status.HTTP_204_NO_CONTENT)

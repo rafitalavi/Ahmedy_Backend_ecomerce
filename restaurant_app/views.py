@@ -383,26 +383,78 @@ class MerchantOrderDetailView(BaseAPIView):
         if new_status not in ResturantOrder.ResturantOrderStatus.values:
             return self.send_response(success=False, message="Invalid status.", status_code=status.HTTP_400_BAD_REQUEST)
 
+        old_status = order.status
+
         with transaction.atomic():
-            old_status = order.status
             order.status = new_status
             order.save()
 
-            # Trigger Task Creation when food is READY
-            if new_status == ResturantOrder.ResturantOrderStatus.READY and old_status != 'READY':
-                # Create the delivery task (using get_or_create to prevent duplicates)
+            # CASE 1: Status changed to PREPARING
+            if new_status == 'PREPARING' and old_status != 'PREPARING':
+                Notification.objects.create(
+                    recipient=order.customer,
+                    notification_type='ORDER_UPDATE',
+                    title="Order Update",
+                    message=f"The restaurant is now preparing your order {order.order_id}.",
+                    data={"order_id": order.order_id, "status": "PREPARING"}
+                )
+
+            # CASE 2: Status changed to READY (Trigger Courier Search)
+            if new_status == 'READY' and old_status != 'READY':
+                # Notify Customer
+                Notification.objects.create(
+                    recipient=order.customer,
+                    notification_type='ORDER_UPDATE',
+                    title="Order Ready!",
+                    message=f"Your order from {order.merchant.business_name} is ready for pickup.",
+                    data={"order_id": order.order_id, "status": "READY"}
+                )
+
+                # Create Delivery Task
                 task, created = DeliveryTask.objects.get_or_create(resturant_order=order)
                 
                 if created:
-                    # Logic for Notification:
-                    # 1. Get all couriers where 'is_available' is True and not currently on a task
-                    # 2. Filter by distance (5km) using GeoDjango or Haversine formula
-                    # 3. send_delivery_notification(available_couriers, task)
-                    pass
+                    from user_locations.models import DeliveryLiveLocation
+                    # Find Near Delivery Boys (Couriers)
+                    active_locations = DeliveryLiveLocation.objects.select_related('delivery_boy__user').all()
+                    
+                    restaurant_lat = order.merchant.latitude
+                    restaurant_lon = order.merchant.longitude
+                    
+                    nearby_couriers = []
+                    for loc in active_locations:
+                        courier_user = loc.delivery_boy.user
+                        
+                        is_busy = DeliveryTask.objects.filter(
+                            courier=courier_user, 
+                            status__in=[DeliveryTask.TaskStatus.ACCEPTED, DeliveryTask.TaskStatus.PICKED_UP]
+                        ).exists()
+                        
+                        if not is_busy:
+                            dist = calculate_distance(
+                                float(restaurant_lat), float(restaurant_lon), 
+                                float(loc.latitude), float(loc.longitude)
+                            )
+                            if dist <= 5.0:  # 5km radius
+                                nearby_couriers.append((courier_user, dist))
+
+                    # Notify Nearby Couriers
+                    for courier_user, dist in nearby_couriers:
+                        Notification.objects.create(
+                            recipient=courier_user,
+                            notification_type='DELIVERY_TASK',
+                            title="New Delivery Available",
+                            message=f"New pickup at {order.merchant.business_name} ({round(dist, 2)}km away)",
+                            data={
+                                "task_id": task.id,
+                                "order_id": order.order_id,
+                                "distance": dist
+                            }
+                        )
 
         return self.send_response(
             success=True, 
-            message=f"Order status updated to {new_status}. Delivery task created.",
+            message=f"Order status updated to {new_status}.",
             data={"order_id": order.order_id, "status": order.status}
         )
         

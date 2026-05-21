@@ -298,16 +298,22 @@ class DeliveryVerifySerializer(serializers.Serializer):
         task = self.context.get('task')
         order = task.order
 
-        # Restaurant uses 'delivery_otp', Ecommerce uses 'receiver_otp'
-        if isinstance(order, ResturantOrder):
-            otp_value = order.delivery_otp
-        elif isinstance(order, EcommerceOrder):
-            otp_value = order.receiver_otp
+        if task.status == DeliveryTask.TaskStatus.ACCEPTED:
+            otp_value = getattr(order, 'merchant_otp', None)
+            err_msg = "Invalid Merchant OTP. Please verify with the merchant."
+        elif task.status == DeliveryTask.TaskStatus.PICKED_UP:
+            if isinstance(order, ResturantOrder):
+                otp_value = order.delivery_otp
+            elif isinstance(order, EcommerceOrder):
+                otp_value = order.receiver_otp
+            else:
+                otp_value = None
+            err_msg = "Invalid Customer OTP. Please verify with the customer."
         else:
-            otp_value = None
+            raise serializers.ValidationError("Task is not in a valid state for OTP verification.")
 
         if not otp_value or value != otp_value:
-            raise serializers.ValidationError("Invalid OTP code. Please verify with the customer.")
+            raise serializers.ValidationError(err_msg)
         return value
 
     def save(self):
@@ -319,27 +325,37 @@ class DeliveryVerifySerializer(serializers.Serializer):
             receiver = order.customer.full_name
 
         with transaction.atomic():
-            # Update order status based on type
-            if isinstance(order, ResturantOrder):
-                order.status = ResturantOrder.ResturantOrderStatus.DELIVERED
+            if task.status == DeliveryTask.TaskStatus.ACCEPTED:
+                # Pickup transition
+                if isinstance(order, ResturantOrder):
+                    order.status = ResturantOrder.ResturantOrderStatus.ON_THE_WAY
+                elif isinstance(order, EcommerceOrder):
+                    order.status = EcommerceOrder.OrderStatus.SHIPPED
                 order.save()
-            elif isinstance(order, EcommerceOrder):
-                order.status = EcommerceOrder.OrderStatus.DELIVERED
+                
+                task.status = DeliveryTask.TaskStatus.PICKED_UP
+                task.save()
+                
+            elif task.status == DeliveryTask.TaskStatus.PICKED_UP:
+                # Delivery transition
+                if isinstance(order, ResturantOrder):
+                    order.status = ResturantOrder.ResturantOrderStatus.DELIVERED
+                elif isinstance(order, EcommerceOrder):
+                    order.status = EcommerceOrder.OrderStatus.DELIVERED
                 order.save()
 
-            # Mark delivery task as completed
-            task.status = DeliveryTask.TaskStatus.DELIVERED
-            task.delivered_at = now()
-            task.save()
+                task.status = DeliveryTask.TaskStatus.DELIVERED
+                task.delivered_at = now()
+                task.save()
 
-            # Create/Update Receipt
-            receipt, created = DeliveryReceipt.objects.update_or_create(
-                task=task,
-                defaults={
-                    'is_otp_verified': True,
-                    'receiver_name': receiver,
-                    'delivery_photo': photo,
-                    'receiver_phone': order.customer.phone_number
-                }
-            )
+                # Create/Update Receipt
+                receipt, created = DeliveryReceipt.objects.update_or_create(
+                    task=task,
+                    defaults={
+                        'is_otp_verified': True,
+                        'receiver_name': receiver,
+                        'delivery_photo': photo,
+                        'receiver_phone': order.customer.phone_number
+                    }
+                )
         return task

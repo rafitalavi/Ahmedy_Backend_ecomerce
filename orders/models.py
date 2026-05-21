@@ -236,6 +236,7 @@ class BusBookingOrder(models.Model):
         PENDING = 'PENDING', 'Pending'
         OCCUPIED = 'OCCUPIED', 'Occupied'
         CONFIRMED = 'CONFIRMED', 'Confirmed'
+        COMPLETED = 'COMPLETED', 'Completed'    
         CANCELLED = 'CANCELLED', 'Cancelled'
 
     booking_id = models.CharField(max_length=30, unique=True, editable=False)

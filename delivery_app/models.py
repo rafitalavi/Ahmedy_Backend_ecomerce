@@ -54,13 +54,21 @@ class DeliveryTask(models.Model):
 
     @property
     def pickup_address(self):
-        # Works for both MerchantProfile (Restaurant) and MerchantProfile (Ecommerce)
-        return self.order.merchant.shop_address
+        merchant = getattr(self.order, 'merchant', None)
+        if merchant:
+            parts = [merchant.house_no, merchant.road_street, merchant.area_locality, merchant.city]
+            return ", ".join([p for p in parts if p])
+        return "N/A"
 
     @property
     def destination_address(self):
         # Handles 'delivery_address' for Food or 'shipping_address' for Ecommerce
-        return getattr(self.order, 'delivery_address', getattr(self.order, 'shipping_address', 'N/A'))
+        address_obj = getattr(self.order, 'delivery_address', getattr(self.order, 'shipping_address', None))
+        if address_obj:
+            if hasattr(address_obj, 'full_address'):
+                return address_obj.full_address
+            return str(address_obj)
+        return "N/A"
 
     def __str__(self):
         return f"{self.task_id} - {self.status}"
@@ -82,3 +90,19 @@ class DeliveryReceipt(models.Model):
 
     def __str__(self):
         return f"Receipt for {self.task.task_id}"
+
+
+class TaskActivityLog(models.Model):
+    class ActionType(models.TextChoices):
+        CANCELED = 'CANCELED', 'Canceled by Courier'
+        REJECTED = 'REJECTED', 'Rejected'
+        # You can also track ACCEPTED/PICKED_UP here if you want a full audit trail
+
+    task = models.ForeignKey(DeliveryTask, on_delete=models.CASCADE, related_name='activity_logs')
+    courier = models.ForeignKey('accounts.User', on_delete=models.CASCADE)
+    action = models.CharField(max_length=20, choices=ActionType.choices)
+    reason = models.TextField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.courier.email} - {self.action} - {self.task.task_id}"

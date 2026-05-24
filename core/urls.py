@@ -19,6 +19,7 @@ from django.urls import path , include
 from django.conf import settings
 from django.conf.urls.static import static
 from rest_framework_simplejwt.views import TokenRefreshView
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/auth/', include('accounts.urls')),
@@ -34,9 +35,11 @@ urlpatterns = [
     path('api/locations/', include('user_locations.urls')),
     path('api/delivery/', include('delivery_app.urls')),
     path('api/notifications/', include('notifications_app.urls')),
+    path('api/withdrawal/', include('withdrawal_app.urls')),
     
     path('api/token/refresh/', TokenRefreshView.as_view()),
-    
+    path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
+    path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema')),
 ]
 
 if settings.DEBUG:

@@ -1,27 +1,40 @@
 from django.db import models
+from django.utils.timezone import now
 from accounts.models import User
 
 
-class MerchantWithdrawal(models.Model):
-    PAYOUT_STATUS_CHOICES = (
-        ('pending', 'Pending'),
-        ('paid', 'Paid'),
-        ('failed', 'Failed'),
-    )
+class WithdrawalRequest(models.Model):
+    """
+    Unified withdrawal request model for both merchants and delivery personnel.
+    Admin approves/rejects requests from the Django admin panel.
+    """
 
-    # Relationships
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'Pending'
+        APPROVED = 'APPROVED', 'Approved'
+        REJECTED = 'REJECTED', 'Rejected'
+
+    class RoleType(models.TextChoices):
+        MERCHANT = 'MERCHANT', 'Merchant'
+        DELIVERY = 'DELIVERY', 'Delivery Boy'
+
     user = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
-        related_name='merchant_withdrawals',
+        related_name='withdrawal_requests',
         help_text="The user requesting the withdrawal"
     )
 
-    # Withdrawal details
+    role = models.CharField(
+        max_length=20,
+        choices=RoleType.choices,
+        help_text="Role of the user requesting withdrawal"
+    )
+
     amount = models.DecimalField(
-        max_digits=10,
+        max_digits=12,
         decimal_places=2,
-        help_text="Amount to withdraw (KES)"
+        help_text="Amount to withdraw"
     )
 
     phone_number = models.CharField(
@@ -29,46 +42,42 @@ class MerchantWithdrawal(models.Model):
         help_text="Recipient phone number (e.g., M-Pesa)"
     )
 
-    # Status
     status = models.CharField(
         max_length=20,
-        choices=PAYOUT_STATUS_CHOICES,
-        default='pending',
-        help_text="Current status of the withdrawal"
+        choices=Status.choices,
+        default=Status.PENDING,
+        help_text="Current status of the withdrawal request"
     )
 
-    # Timestamps
+    admin_note = models.TextField(
+        blank=True,
+        help_text="Note from admin (reason for rejection, etc.)"
+    )
+
     requested_at = models.DateTimeField(
         auto_now_add=True,
         help_text="When the withdrawal was requested"
     )
 
-    completed_at = models.DateTimeField(
+    reviewed_at = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="When the withdrawal was completed"
+        help_text="When the admin reviewed the request"
     )
 
-    # Admin fields
-    notes = models.TextField(
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
         blank=True,
-        help_text="Admin notes or comments"
+        related_name='reviewed_withdrawals',
+        help_text="Admin who reviewed this request"
     )
 
     def __str__(self):
-        return f"Withdrawal: {self.amount} KES by {self.user.username} - {self.status}"
+        return f"Withdrawal #{self.pk}: {self.amount} by {self.user.email} ({self.role}) - {self.status}"
 
     class Meta:
-        verbose_name = "Withdrawal"
-        verbose_name_plural = "Withdrawals"
+        verbose_name = "Withdrawal Request"
+        verbose_name_plural = "Withdrawal Requests"
         ordering = ['-requested_at']
-
-
-
-class TotalPaidAmount(models.Model):
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='total_paid_amounts')
-    amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    def __str__(self):
-        return f"Total Paid Amount: {self.amount} KES by {self.user.username}"  

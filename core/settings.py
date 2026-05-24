@@ -44,7 +44,7 @@ SECRET_KEY = 'django-insecure-@8i2pj872c1wr)^d2^!!-pbuuam#+q&$@tcjxxplm6zn=3(zz6
 DEBUG = True
 
 ALLOWED_HOSTS = [
-    host.strip() for host in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1,fiercest-inhalingly-anjanette.ngrok-free.dev').split(',')
+    host.strip() for host in os.getenv('ALLOWED_HOSTS', '*').split(',')
     if host.strip()
 ]
 
@@ -60,6 +60,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'drf_spectacular',
     'accounts',
     'countries',
     'restaurant_app',
@@ -138,6 +139,15 @@ REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Ahmedy API',
+    'DESCRIPTION': 'Detailed description of your project endpoints.',
+    'VERSION': '1.0.0',
+    'SERVE_INCLUDE_SCHEMA': False,
+
 }
 
 SIMPLE_JWT = {

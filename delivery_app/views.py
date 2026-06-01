@@ -1,16 +1,19 @@
 from django.shortcuts import get_object_or_404, render
 from rest_framework.views import APIView
+from rest_framework.response import Response
 from django.db import transaction
+from django.contrib.contenttypes.models import ContentType
 from orders.models import ResturantOrder ,EcommerceOrder
-from .models import DeliveryTask
-from .serializers import CurrentWorkSerializer, DeliveryTaskDetailSerializer, DeliveryTaskSerializer ,DeliveryTaskHistorySerializer, DeliveryVerifySerializer
+from .models import DeliveryTask, TaskActivityLog
+from .serializers import CurrentWorkSerializer, DeliveryTaskDetailSerializer,ActiveCourierSerializer, DeliveryTaskSerializer ,DeliveryTaskHistorySerializer, DeliveryVerifySerializer
 from .utlis import BaseAPIView ,StandardResultsSetPagination
 from user_locations.models import DeliveryLiveLocation
 from rest_framework import permissions
 from django.db.models import Q
 from math import radians, cos, sin, asin, sqrt
 from rest_framework import status
-
+from rest_framework.permissions import IsAuthenticated
+from .emails import send_pickup_emails, send_delivery_emails
 def calculate_distance(lat1, lon1, lat2, lon2):
     # Haversine formula to find distance in KM
     R = 6371 
@@ -196,7 +199,15 @@ class VerifyDeliveryOTPView(BaseAPIView):
 
         if serializer.is_valid():
             task = serializer.save()
-            msg = "Delivery completed successfully!" if task.status == DeliveryTask.TaskStatus.DELIVERED else "Order picked up successfully!"
+
+            # Send email notifications to customer, merchant, and delivery person
+            if task.status == DeliveryTask.TaskStatus.DELIVERED:
+                msg = "Delivery completed successfully!"
+                send_delivery_emails(task)
+            else:
+                msg = "Order picked up successfully!"
+                send_pickup_emails(task)
+
             return self.send_response(
                 success=True, 
                 message=msg,
@@ -255,3 +266,44 @@ class CompletedDeliveryListView(BaseAPIView):
 
         serializer = DeliveryTaskHistorySerializer(queryset, many=True)
         return self.send_response(success=True, data=serializer.data)
+
+
+
+
+
+
+class MerchantActiveCouriersAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        
+        # Ensure the logged-in user actually has a merchant profile
+        if not hasattr(user, 'merchant_profile'):
+            return Response({"detail": "User is not a merchant."}, status=status.HTTP_403_FORBIDDEN)
+            
+        merchant = user.merchant_profile
+
+        # 1. Get the ContentTypes for this merchant's order models
+        restaurant_order_type = ContentType.objects.get(app_label='orders', model='resturantorder')
+        ecommerce_order_type = ContentType.objects.get(app_label='orders', model='ecommerceorder')
+
+        # 2. Query delivery tasks currently active for this merchant's orders
+        # We look for tasks where the status is ACCEPTED or PICKED_UP
+        active_tasks = DeliveryTask.objects.filter(
+            status__in=[DeliveryTask.TaskStatus.ACCEPTED, DeliveryTask.TaskStatus.PICKED_UP],
+            courier__isnull=False
+        ).select_related('courier')
+
+        # 3. Filter tasks belonging to this specific merchant
+        # We filter across both potential order types using your existing fields
+        merchant_tasks = active_tasks.filter(
+            # For Restaurant Orders
+            (Q(content_type=restaurant_order_type) & Q(object_id__in=merchant.resturant_orders.values_list('id', flat=True))) |
+            # For Ecommerce Orders
+            (Q(content_type=ecommerce_order_type) & Q(object_id__in=merchant.orders.values_list('id', flat=True)))
+        )
+
+        # 4. Serialize the data
+        serializer = ActiveCourierSerializer(merchant_tasks, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)

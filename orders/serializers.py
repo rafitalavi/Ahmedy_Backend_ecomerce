@@ -194,21 +194,64 @@ class CancelOrderRefundSerializer(serializers.Serializer):
     
 class MerchantOrderItemSerializer(serializers.ModelSerializer):
     product_name = serializers.ReadOnlyField(source='product.name')
+    product_thumbnail = serializers.SerializerMethodField()
+    product_images = serializers.SerializerMethodField()
+    variant_image = serializers.SerializerMethodField()
     
     class Meta:
         model = EcommerceOrderItem
-        fields = ['id', 'product_name', 'quantity', 'price_at_purchase', 'customer_note']
+        fields = ['id', 'product_name', 'quantity', 'price_at_purchase', 'customer_note', 'product_thumbnail', 'product_images', 'variant_image']
+
+    def get_product_thumbnail(self, obj):
+        request = self.context.get('request')
+        thumb = getattr(obj.product, 'thumbnail', None)
+        if not thumb:
+            return None
+        try:
+            return request.build_absolute_uri(thumb.url) if request else thumb.url
+        except Exception:
+            return str(thumb)
+
+    def get_product_images(self, obj):
+        request = self.context.get('request')
+        images = []
+        for img in getattr(obj.product, 'images').all():
+            try:
+                images.append(request.build_absolute_uri(img.image.url) if request else img.image.url)
+            except Exception:
+                images.append(str(img.image))
+        return images
+
+    def get_variant_image(self, obj):
+        request = self.context.get('request')
+        # Prefer variant-specific image
+        if obj.variant:
+            v_images = obj.variant.variant_images.all()
+            if v_images.exists():
+                try:
+                    return request.build_absolute_uri(v_images.first().image.url) if request else v_images.first().image.url
+                except Exception:
+                    return str(v_images.first().image)
+        # Fallback to product thumbnail
+        thumb = getattr(obj.product, 'thumbnail', None)
+        if not thumb:
+            return None
+        try:
+            return request.build_absolute_uri(thumb.url) if request else thumb.url
+        except Exception:
+            return str(thumb)
 
 class MerchantOrderSerializer(serializers.ModelSerializer):
     customer_name = serializers.ReadOnlyField(source='customer.full_name')
     customer_email = serializers.ReadOnlyField(source='customer.email')
     items_count = serializers.SerializerMethodField()
+    items = MerchantOrderItemSerializer(many=True, read_only=True)
 
     class Meta:
         model = EcommerceOrder
         fields = [
             'id', 'order_id', 'customer_name', 'customer_email', 
-            'total_amount', 'status', 'is_paid', 'created_at', 'items_count'
+            'total_amount', 'status', 'is_paid', 'created_at', 'items_count', 'items'
         ]
 
     def get_items_count(self, obj):

@@ -7,7 +7,7 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
 
     user_email = serializers.CharField(source='user.email', read_only=True)
     user_name = serializers.CharField(source='user.full_name', read_only=True)
-
+    role = serializers.CharField(source='user.role', read_only=True)
     class Meta:
         model = WithdrawalRequest
         fields = [
@@ -21,10 +21,14 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
             'admin_note',
             'requested_at',
             'reviewed_at',
+            'bank_name',
+            'account_number', 
+            'account_holder_name',
         ]
         read_only_fields = [
             'id', 'user_email', 'user_name', 'role',
-            'status', 'admin_note', 'requested_at', 'reviewed_at',
+            'status', 'admin_note', 'requested_at', 'reviewed_at'
+         
         ]
 
 
@@ -45,3 +49,14 @@ class TransactionItemSerializer(serializers.Serializer):
     site_commission = serializers.DecimalField(max_digits=12, decimal_places=2)
     total_amount = serializers.DecimalField(max_digits=12, decimal_places=2)
     date = serializers.DateTimeField()
+
+
+class DeliveryTransactionItemSerializer(serializers.Serializer):
+    """Individual transaction record for a delivery boy's transaction list."""
+
+    order_id = serializers.CharField()
+    order_type = serializers.CharField()
+    delivery_earnings = serializers.DecimalField(max_digits=12, decimal_places=2)
+    total_delivery_charge = serializers.DecimalField(max_digits=12, decimal_places=2)
+    date = serializers.DateTimeField()
+

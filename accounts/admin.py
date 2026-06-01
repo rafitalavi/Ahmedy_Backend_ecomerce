@@ -3,6 +3,9 @@ from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.urls import path
 from django.shortcuts import redirect, get_object_or_404
+from django.core.mail import EmailMultiAlternatives
+from django.utils.html import strip_tags
+from django.conf import settings
 
 from .models import User, MerchantProfile, MerchantBanner, DeliveryProfile
 
@@ -37,7 +40,6 @@ class DeliveryProfileInline(admin.StackedInline):
 
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
-    # 🔹 Sort by newest users first
     ordering = ("-created_at",)
 
     list_display = (
@@ -93,7 +95,6 @@ class UserAdmin(admin.ModelAdmin):
             return "-"
 
         if obj.approval_status == User.ApprovalStatus.APPROVED:
-            # ✅ FIXED: Using mark_safe for static HTML to avoid TypeError
             return mark_safe('<span style="color:green; font-weight:bold;">✔ Approved</span>')
 
         return format_html(
@@ -116,17 +117,44 @@ class UserAdmin(admin.ModelAdmin):
 
     def approve_user(self, request, user_id):
         user = get_object_or_404(User, id=user_id)
-        user.approval_status = User.ApprovalStatus.APPROVED
-        user.save()
-        self.message_user(request, f"Account for {user.email} approved.", messages.SUCCESS)
+        if user.approval_status != User.ApprovalStatus.APPROVED:
+            user.approval_status = User.ApprovalStatus.APPROVED
+            user.save()
+            self.send_status_email(user, True)
+            self.message_user(request, f"Account {user.email} approved & email sent.", messages.SUCCESS)
         return redirect(request.META.get("HTTP_REFERER", "/admin/"))
 
     def reject_user(self, request, user_id):
         user = get_object_or_404(User, id=user_id)
-        user.approval_status = User.ApprovalStatus.REJECTED
-        user.save()
-        self.message_user(request, f"Account for {user.email} rejected.", messages.WARNING)
+        if user.approval_status != User.ApprovalStatus.REJECTED:
+            user.approval_status = User.ApprovalStatus.REJECTED
+            user.save()
+            self.send_status_email(user, False)
+            self.message_user(request, f"Account {user.email} rejected & email sent.", messages.WARNING)
         return redirect(request.META.get("HTTP_REFERER", "/admin/"))
+
+    def send_status_email(self, user, is_approved):
+        role_name = "Merchant" if user.role == User.RoleChoices.MERCHANT else "Delivery Partner"
+        recipient = user.full_name or "Partner"
+        
+        if is_approved:
+            subject = f"Welcome! Your {role_name} account is approved"
+            html_content = f"<h2>Hello {recipient},</h2><p>Your application as a <b>{role_name}</b> has been approved. You can now log in to your dashboard.</p>"
+        else:
+            subject = f"Update regarding your {role_name} application"
+            html_content = f"<h2>Hello {recipient},</h2><p>We regret to inform you that your <b>{role_name}</b> application was not approved at this time.</p>"
+
+        email = EmailMultiAlternatives(
+            subject=subject,
+            body=strip_tags(html_content),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[user.email],
+        )
+        email.attach_alternative(html_content, "text/html")
+        try:
+            email.send(fail_silently=False)
+        except:
+            pass
 
 
 # ==============================
@@ -135,9 +163,7 @@ class UserAdmin(admin.ModelAdmin):
 
 @admin.register(MerchantProfile)
 class MerchantProfileAdmin(admin.ModelAdmin):
-    # 🔹 Sort by newest merchants first
     ordering = ("-created_at",)
-
     list_display = ("shop_name", "merchant_type", "get_email", "get_status", "created_at")
     list_filter = ("merchant_type", "user__approval_status")
     search_fields = ("shop_name", "user__email")
@@ -162,9 +188,7 @@ class MerchantProfileAdmin(admin.ModelAdmin):
 
 @admin.register(DeliveryProfile)
 class DeliveryProfileAdmin(admin.ModelAdmin):
-    # 🔹 Sort by newest delivery profiles first
     ordering = ("-created_at",)
-
     list_display = ("get_name", "get_email", "city", "get_status", "created_at")
     list_filter = ("user__approval_status", "gender", "city")
     search_fields = ("user__email", "user__full_name", "city")
@@ -177,5 +201,5 @@ class DeliveryProfileAdmin(admin.ModelAdmin):
     )
 
     def get_name(self, obj): return obj.user.full_name or "N/A"
-    def get_email(self, obj): return obj.user.email
+    def get_email(self, obj): return obj.user.email 
     def get_status(self, obj): return obj.user.approval_status

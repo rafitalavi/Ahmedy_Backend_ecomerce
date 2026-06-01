@@ -33,14 +33,29 @@ class EcomMerchantBaseView(BaseAPIView):
             message="Access denied. Only E-Commerce merchants allowed.", 
             status_code=status.HTTP_403_FORBIDDEN
         )
-
-
-
 class CategoryViewSet(BaseAPIView):
     def get(self, request):
+        # # 1. Get the merchant profile linked to the logged-in user
+        # merchant_profile = getattr(request.user, 'merchant_profile', None)
+        
+        # if not merchant_profile:
+        #     return self.send_response(
+        #         message="No merchant profile found for this account.", 
+        #         status_code=403
+        #     )
+            
+        # 2. Filter categories that contain products belonging to this merchant.
+        # We use .distinct() so the same category isn't duplicated in the list.
         categories = Category.objects.all()
+        
         serializer = CategorySerializer(categories, many=True)
         return self.send_response(data=serializer.data)
+
+# class CategoryViewSet(BaseAPIView):
+#     def get(self, request):
+#         categories = Category.objects.all()
+#         serializer = CategorySerializer(categories, many=True)
+#         return self.send_response(data=serializer.data)
 
 class ProductStepOneAPIView(EcomMerchantBaseView):
     def post(self, request):
@@ -271,13 +286,18 @@ class ProductReviewCreateAPIView(BaseAPIView):
         rating = request.data.get('rating')
         comment = request.data.get('comment', '')
 
-        if rating is None or not (1 <= int(rating) <= 5):
-            return self.send_response(message="Rating must be an integer between 1 and 5.", status_code=400)
+        try:
+            rating_val = round(float(rating))
+        except (ValueError, TypeError):
+            return self.send_response(message="Rating must be a number between 1 and 5.", status_code=400)
+
+        if not (1 <= rating_val <= 5):
+            return self.send_response(message="Rating must be between 1 and 5.", status_code=400)
 
         review = product_review.objects.create(
             product=product,
             user=user,
-            rating=int(rating),
+            rating=rating_val,
             comment=comment
         )
         return self.send_response(data={"review_id": review.id}, message="Review submitted successfully.")
@@ -302,11 +322,14 @@ class ProductReviewEditAPIView(BaseAPIView):
         rating = request.data.get('rating')
         comment = request.data.get('comment')
 
-        if rating is not None and not (1 <= int(rating) <= 5):
-            return self.send_response(message="Rating must be an integer between 1 and 5.", status_code=400)
-
         if rating is not None:
-            review.rating = int(rating)
+            try:
+                rating_val = round(float(rating))
+            except (ValueError, TypeError):
+                return self.send_response(message="Rating must be a number between 1 and 5.", status_code=400)
+            if not (1 <= rating_val <= 5):
+                return self.send_response(message="Rating must be between 1 and 5.", status_code=400)
+            review.rating = rating_val
         if comment is not None:
             review.comment = comment
         review.save()

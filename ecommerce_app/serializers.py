@@ -1,3 +1,4 @@
+from django.db.models import Avg
 from rest_framework import serializers
 from .models import Product, Category, Color, ProductVariant, ProductAttribute, AttributeValue, ProductImage , product_review
 
@@ -95,13 +96,14 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source='category.name', read_only=True)
     variants = ProductVariantSerializer(many=True, read_only=True)
     attributes = serializers.SerializerMethodField()
+    average_rating = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
         fields = [
             'id', 'name', 'category_name', 'base_price', 'description', 
             'thumbnail', 'is_discountable', 'discount_percent', 
-            'has_variants', 'variants', 'attributes', 'total_stock'
+            'has_variants', 'variants', 'attributes', 'total_stock', 'average_rating'
         ]
 
     def get_attributes(self, obj):
@@ -116,12 +118,26 @@ class ProductDetailSerializer(serializers.ModelSerializer):
                 ]
             } for a in attrs
         ]
+
+    def get_average_rating(self, obj):
+        avg_rating = obj.reviews.aggregate(avg=Avg('rating'))['avg']
+        if avg_rating is None:
+            return None
+        return round(avg_rating, 2)
         
         
 class ProductReviewSerializer(serializers.ModelSerializer):
-    user_name = serializers.CharField(source='user.username', read_only=True)
-    user_image = serializers.ImageField(source='user.profile_picture', read_only=True)
+    user_name = serializers.CharField(source='user.full_name', read_only=True)
+    user_image = serializers.SerializerMethodField()
 
     class Meta:
         model = product_review
         fields = ['id', 'user_name', 'user_image', 'rating', 'comment', 'created_at']
+
+    def get_user_image(self, obj):
+        if obj.user.profile_picture:
+            request = self.context.get('request')
+            if request:
+                return request.build_absolute_uri(obj.user.profile_picture.url)
+            return obj.user.profile_picture.url
+        return None

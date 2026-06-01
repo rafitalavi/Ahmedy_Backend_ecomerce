@@ -20,6 +20,7 @@ from .serializers import (
     WithdrawalRequestSerializer,
     EarningsSummarySerializer,
     TransactionItemSerializer,
+    DeliveryTransactionItemSerializer,
 )
 
 
@@ -312,4 +313,55 @@ class MerchantTransactionListView(APIView):
                 })
 
         serializer = TransactionItemSerializer(transactions, many=True)
+        return Response(serializer.data)
+
+
+class DeliveryTransactionListView(APIView):
+    """
+    GET  /api/withdrawal/delivery-transactions/
+    Returns a list of all delivery earnings for the authenticated delivery boy.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+
+        if user.role != 'DELIVERY':
+            return Response(
+                {'detail': 'Only delivery personnel can view delivery transactions.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        # Get all delivered tasks for this courier
+        delivered_tasks = DeliveryTask.objects.filter(
+            courier=user,
+            status=DeliveryTask.TaskStatus.DELIVERED,
+        ).order_by('-delivered_at')
+
+        transactions = []
+        for task in delivered_tasks:
+            order = task.order
+            if order is None or not hasattr(order, 'ledger'):
+                continue
+
+            ledger = order.ledger
+
+            if isinstance(ledger, EcommerceFinancialTransaction):
+                order_type = 'ECOMMERCE'
+                order_id = order.order_id
+            elif isinstance(ledger, ResturantFinancialTransaction):
+                order_type = 'RESTAURANT'
+                order_id = order.order_id
+            else:
+                continue
+
+            transactions.append({
+                'order_id': order_id,
+                'order_type': order_type,
+                'delivery_earnings': ledger.delivery_boy_net_earnings or Decimal('0.00'),
+                'total_delivery_charge': ledger.total_delivery_charge or Decimal('0.00'),
+                'date': task.delivered_at or task.created_at,
+            })
+
+        serializer = DeliveryTransactionItemSerializer(transactions, many=True)
         return Response(serializer.data)

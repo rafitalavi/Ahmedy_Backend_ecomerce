@@ -36,6 +36,7 @@ urlpatterns = [
     path('api/delivery/', include('delivery_app.urls')),
     path('api/notifications/', include('notifications_app.urls')),
     path('api/withdrawal/', include('withdrawal_app.urls')),
+    path('api/fcm/', include('fcm_token_app.urls')),
     
     path('api/token/refresh/', TokenRefreshView.as_view()),
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),

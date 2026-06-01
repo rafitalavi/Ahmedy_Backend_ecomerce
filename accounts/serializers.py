@@ -37,6 +37,94 @@ class ResendVerificationSerializer(serializers.Serializer):
     def validate_email(self, value):
         return value.lower().strip()
     
+# class MerchantSignupSerializer(serializers.Serializer):
+    
+#     # 🔹 Customer fields
+#     email = serializers.EmailField()
+#     password = serializers.CharField(write_only=True, min_length=6)
+#     full_name = serializers.CharField(required=False, allow_blank=True)
+#     phone_number = serializers.CharField(required=False, allow_blank=True)
+#     country_id = serializers.IntegerField()
+
+#     # 🔹 Merchant fields
+#     merchant_type = serializers.ChoiceField(choices=MerchantProfile.MerchantType.choices)
+#     shop_name = serializers.CharField()
+#     road_street = serializers.CharField()
+#     city = serializers.CharField()
+#     postal_code = serializers.CharField()
+
+#     # 🔹 Files
+#     logo = serializers.ImageField(required=False)
+#     banners = serializers.ListField(
+#         child=serializers.FileField(),
+#         required=False,
+#         allow_empty=True
+#     )
+
+#     # 🔹 Documents
+#     kbis_document = serializers.FileField(required=False)
+#     id_document = serializers.FileField(required=False)
+#     proof_of_address = serializers.FileField(required=False)
+#     bank_details = serializers.FileField(required=False)
+
+#     siret_number = serializers.CharField(required=False)
+#     latitude = serializers.DecimalField(max_digits=9, decimal_places=6, required=False)
+#     longitude = serializers.DecimalField(max_digits=9, decimal_places=6, required=False)
+#     about = serializers.CharField(required=False)
+
+#     # 🔹 Field validators
+#     def validate_email(self, value):
+#         return value.lower().strip()
+
+#     def validate_phone_number(self, value):
+#         return value.strip() if value else value
+
+#     def validate_country_id(self, value):
+#         if not CountryCurrency.objects.filter(id=value).exists():
+#             raise serializers.ValidationError("Invalid country")
+#         return value
+
+#     # 🔥 Main validation
+#     def validate(self, attrs):
+#         merchant_type = attrs.get("merchant_type")
+
+#         if merchant_type == MerchantProfile.MerchantType.ECOMMERCE:
+#             required_docs = [
+#                 "kbis_document",
+#                 "id_document",
+#                 "proof_of_address",
+#                 "bank_details"
+#             ]
+
+#             missing = [
+#                 field for field in required_docs
+#                 if field not in self.initial_data or not self.initial_data.get(field)
+#             ]
+
+#             if missing:
+#                 raise serializers.ValidationError({
+#                     "documents": f"Missing: {', '.join(missing)}"
+#                 })
+
+#             # Optional stricter rule
+#             if not attrs.get("siret_number"):
+#                 raise serializers.ValidationError({
+#                     "siret_number": "Required for ecommerce merchants"
+#                 })
+
+#         # Latitude/Longitude pair check
+#         lat = attrs.get("latitude")
+#         lng = attrs.get("longitude")
+
+#         if lat and not lng:
+#             raise serializers.ValidationError("Longitude required with latitude")
+
+#         if lng and not lat:
+#             raise serializers.ValidationError("Latitude required with longitude")
+
+#         return attrs
+
+
 class MerchantSignupSerializer(serializers.Serializer):
     
     # 🔹 Customer fields
@@ -54,25 +142,25 @@ class MerchantSignupSerializer(serializers.Serializer):
     postal_code = serializers.CharField()
 
     # 🔹 Files
-    logo = serializers.ImageField(required=False)
+    logo = serializers.ImageField(required=False, allow_null=True)
     banners = serializers.ListField(
         child=serializers.FileField(),
         required=False,
         allow_empty=True
     )
 
-    # 🔹 Documents
-    kbis_document = serializers.FileField(required=False)
-    id_document = serializers.FileField(required=False)
-    proof_of_address = serializers.FileField(required=False)
-    bank_details = serializers.FileField(required=False)
+    # 🔹 Documents (Now fully optional via required=False and allow_null=True)
+    kbis_document = serializers.FileField(required=False, allow_null=True)
+    id_document = serializers.FileField(required=False, allow_null=True)
+    proof_of_address = serializers.FileField(required=False, allow_null=True)
+    bank_details = serializers.FileField(required=False, allow_null=True)
 
-    siret_number = serializers.CharField(required=False)
-    latitude = serializers.DecimalField(max_digits=9, decimal_places=6, required=False)
-    longitude = serializers.DecimalField(max_digits=9, decimal_places=6, required=False)
-    about = serializers.CharField(required=False)
+    siret_number = serializers.CharField(required=False, allow_blank=True)
+    latitude = serializers.DecimalField(max_digits=9, decimal_places=6, required=False, allow_null=True)
+    longitude = serializers.DecimalField(max_digits=9, decimal_places=6, required=False, allow_null=True)
+    about = serializers.CharField(required=False, allow_blank=True)
 
-    # 🔹 Field validators
+    # 🔹 Field validators (Keep as is)
     def validate_email(self, value):
         return value.lower().strip()
 
@@ -86,43 +174,21 @@ class MerchantSignupSerializer(serializers.Serializer):
 
     # 🔥 Main validation
     def validate(self, attrs):
-        merchant_type = attrs.get("merchant_type")
+        # ❌ REMOVED: The MerchantType.ECOMMERCE document check logic.
+        # This makes documents optional across the board.
 
-        if merchant_type == MerchantProfile.MerchantType.ECOMMERCE:
-            required_docs = [
-                "kbis_document",
-                "id_document",
-                "proof_of_address",
-                "bank_details"
-            ]
-
-            missing = [
-                field for field in required_docs
-                if field not in self.initial_data or not self.initial_data.get(field)
-            ]
-
-            if missing:
-                raise serializers.ValidationError({
-                    "documents": f"Missing: {', '.join(missing)}"
-                })
-
-            # Optional stricter rule
-            if not attrs.get("siret_number"):
-                raise serializers.ValidationError({
-                    "siret_number": "Required for ecommerce merchants"
-                })
-
-        # Latitude/Longitude pair check
+        # 🔹 Latitude/Longitude pair check
         lat = attrs.get("latitude")
         lng = attrs.get("longitude")
 
         if lat and not lng:
-            raise serializers.ValidationError("Longitude required with latitude")
+            raise serializers.ValidationError({"longitude": "Longitude required with latitude"})
 
         if lng and not lat:
-            raise serializers.ValidationError("Latitude required with longitude")
+            raise serializers.ValidationError({"latitude": "Latitude required with longitude"})
 
         return attrs
+
 from .models import User, DeliveryProfile
 
 from rest_framework import serializers

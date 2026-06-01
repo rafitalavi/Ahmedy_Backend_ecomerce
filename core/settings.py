@@ -31,7 +31,7 @@ def env_bool(name, default=False):
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 # settings.py
 
-
+FIREBASE_CREDENTIALS_PATH = os.getenv('FIREBASE_CREDENTIALS_PATH')
 MPESA_CONSUMER_KEY = os.getenv('MPESA_CONSUMER_KEY') or os.getenv('DARAJA_CONSUMER_KEY')
 MPESA_CONSUMER_SECRET = os.getenv('MPESA_CONSUMER_SECRET') or os.getenv('DARAJA_CONSUMER_SECRET')
 MPESA_SHORTCODE = os.getenv('MPESA_SHORTCODE') or os.getenv('DARAJA_SHORTCODE')
@@ -78,6 +78,7 @@ INSTALLED_APPS = [
     'delivery_app',
     'notifications_app',
     'withdrawal_app',
+    'fcm_token_app',
 ]
 
 MIDDLEWARE = [

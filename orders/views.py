@@ -552,7 +552,7 @@ class MerchantOrderListView(BaseAPIView):
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(orders, request)
         
-        serializer = MerchantOrderSerializer(page, many=True)
+        serializer = MerchantOrderSerializer(page, many=True, context={'request': request})
         
         return self.send_response(
             success=True, 

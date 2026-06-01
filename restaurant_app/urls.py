@@ -25,7 +25,7 @@ urlpatterns = [
     path('items/<uuid:pk>/', FoodDetailView.as_view(), name='food-detail'),
     
     # Nearby restaurants
-    path('nearby-restaurants/', NearbyRestaurantAPIView.as_view(), name='nearby-restaurants'),
+    path(' ', NearbyRestaurantAPIView.as_view(), name='nearby-restaurants'),
     path('restaurant-store/<uuid:merchant_id>/', MerchantStoreDetailAPIView.as_view(), name='merchant-store-detail'),
     path('food-detail/<uuid:food_id>/', FoodDetailAPIView.as_view(), name='food-detail'),
     

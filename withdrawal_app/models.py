@@ -41,6 +41,18 @@ class WithdrawalRequest(models.Model):
         max_length=15,
         help_text="Recipient phone number (e.g., M-Pesa)"
     )
+    bank_name = models.CharField(
+        max_length=50,
+        help_text="Bank name for withdrawal",blank=True,null=True
+    )
+    account_holder_name = models.CharField(
+        max_length=50,
+        help_text="Account holder name for withdrawal",blank=True,null=True
+    )
+    account_number = models.CharField(
+        max_length=15,
+        help_text="Account number for withdrawal",blank=True,null=True
+    )
 
     status = models.CharField(
         max_length=20,

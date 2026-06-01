@@ -6,7 +6,7 @@ from user_address.models import UserAddress
 from rest_framework import serializers
 from django.utils.timezone import now
 from django.db import transaction
-
+from accounts.models import User
 
 class MerchantMiniSerializer(serializers.ModelSerializer):
     phone_number = serializers.CharField(source='user.phone_number', read_only=True)
@@ -359,3 +359,27 @@ class DeliveryVerifySerializer(serializers.Serializer):
                     }
                 )
         return task
+
+
+class CourierProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'full_name', 'phone_number', 'email']
+
+class ActiveCourierSerializer(serializers.ModelSerializer):
+    courier = CourierProfileSerializer(read_only=True)
+    order_id = serializers.IntegerField(source='object_id')
+    order_type = serializers.CharField(source='content_type.model')
+    destination = serializers.CharField(source='destination_address')
+
+    class Meta:
+        model = DeliveryTask
+        fields = [
+            'task_id', 
+            'order_id', 
+            'order_type', 
+            'status', 
+            'courier', 
+            'destination', 
+            'accepted_at'
+        ]

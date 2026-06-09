@@ -14,7 +14,7 @@ def manage_trip_status_lifecycle():
     scheduled_trips = Trip.objects.filter(
         status='SCHEDULED',
         is_active=True,
-        trip_date__date=current_date  # Only look at trips meant for today
+        trip_date=current_date
     )
 
     for trip in scheduled_trips:
@@ -40,9 +40,17 @@ def manage_trip_status_lifecycle():
         if last_dropoff:
             # Logic: If the trip date was yesterday, it's definitely done.
             # If it's today, check if current time is past the last drop-off.
-            if trip.trip_date.date() < current_date:
+            if trip.trip_date < current_date:
                 trip.status = 'COMPLETED'
                 trip.save(update_fields=['status'])
-            elif trip.trip_date.date() == current_date and current_time >= last_dropoff.time:
+            elif trip.trip_date == current_date and current_time >= last_dropoff.time:
                 trip.status = 'COMPLETED'
                 trip.save(update_fields=['status'])
+
+    # 3. CLEAN UP STALE TRIPS (Scheduled but date already passed -> Completed)
+    stale_trips = Trip.objects.filter(
+        status='SCHEDULED',
+        is_active=True,
+        trip_date__lt=current_date
+    )
+    stale_trips.update(status='COMPLETED')

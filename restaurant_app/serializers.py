@@ -62,9 +62,22 @@ class FoodSerializer(serializers.ModelSerializer):
         
           
 class MerchantProfileSerializer(serializers.ModelSerializer):
+    average_rating = serializers.SerializerMethodField()
+    phone = serializers.CharField(source='user.phone_number', read_only=True)
+    email = serializers.EmailField(source='user.email', read_only=True)
+
     class Meta:
         model = MerchantProfile
-        fields = ['id', 'shop_name', 'about', 'logo', 'opening_time', 'closing_time', 'country', 'road_street']
+        fields = [
+            'id', 'shop_name', 'about', 'logo', 'opening_time', 'closing_time',
+            'country', 'road_street', 'area_locality', 'city', 'district',
+            'latitude', 'longitude', 'average_rating', 'phone', 'email',
+        ]
+
+    def get_average_rating(self, obj):
+        from django.db.models import Avg
+        avg = FoodReview.objects.filter(food__merchant=obj).aggregate(avg=Avg('rating'))['avg']
+        return round(avg, 1) if avg else 0.0
         
 
 class MerchantBannerSerializer(serializers.ModelSerializer):

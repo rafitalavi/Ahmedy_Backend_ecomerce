@@ -1,10 +1,13 @@
 from django.urls import path
-from .views import (CategoryViewSet,  EcommerceOrderStatusUpdateView , ProductStepOneAPIView ,ProductDetailAPIView , ProductVariantCreateAPIView ,ProductReviewEditAPIView,ProductFullDetailAPIView , ProductEditAPIView , ProductVariantDeleteAPIView , ProductDeleteAPIView , ProductReviewCreateAPIView , ProductReviewsListAPIView,
-                    ProductlistForCustomerAPIView, ProductDetailForCustomerAPIView) 
+from .views import (CategoryViewSet,  EcommerceOrderStatusUpdateView , ProductStepOneAPIView ,ProductDetailAPIView , ProductVariantCreateAPIView ,ProductReviewEditAPIView,ProductFullDetailAPIView , ProductEditAPIView , ProductVariantDeleteAPIView , ProductDeleteAPIView , ProductReviewCreateAPIView , ProductReviewsListAPIView,ProductToggleActiveAPIView,
+                    ProductlistForCustomerAPIView, ProductDetailForCustomerAPIView , MerchantProductListAPIView) 
 
 urlpatterns = [
     path('categories/', CategoryViewSet.as_view(), name='category-list'),
     path('products/create/', ProductStepOneAPIView.as_view(), name='product-step-one'),
+    path('products/<int:product_id>/toggle-active/', ProductToggleActiveAPIView.as_view(), name='product-toggle-active'),
+
+    path('products/merchant/list/', MerchantProductListAPIView.as_view(), name='product-merchant-list'), 
     path('products/<int:product_id>/', ProductDetailAPIView.as_view(), name='product-detail'),
     path('products/<int:product_id>/full/', ProductFullDetailAPIView.as_view(), name='product-full-detail'),
     path('products/<int:product_id>/variants/', ProductVariantCreateAPIView.as_view(), name='product-variant-create'),

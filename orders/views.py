@@ -34,19 +34,36 @@ class CreateOrderView(BaseAPIView):
     def post(self, request):
         user = request.user
         cart_items = user.cart_items.all()
-        normalized_phone = MpesaService.normalize_phone(user.phone_number)
         
         # 1. Validate Cart
         if not cart_items.exists():
             return self.send_response(success=False, message="Cart empty", status_code=400)
 
-        # 2. Get Address from Address ID
+        # 2. Validate Phone Number for M-Pesa
+        phone_number = request.data.get('phone_number')
+        if not phone_number:
+            return self.send_response(
+                success=False,
+                message="phone_number is required.",
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            normalized_phone = MpesaService.normalize_phone(phone_number)
+        except ValueError as e:
+            return self.send_response(
+                success=False, 
+                message=str(e), 
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 3. Get Address from Address ID
         address_id = request.data.get('address_id')
         if not address_id:
             return self.send_response(success=False, message="address_id is required", status_code=400)
         
       
-        address = get_object_or_404(UserAddress, id=address_id, user=user, is_active=True)
+        address = get_object_or_404(UserAddress, id=address_id, user=user)
 
         if address.latitude is None or address.longitude is None:
             return self.send_response(
@@ -219,46 +236,54 @@ class BusBookingOrderView(BaseAPIView):
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
 
-        with transaction.atomic():
-            booking = serializer.save()
+        try:
+            with transaction.atomic():
+                booking = serializer.save()
 
-            site_commission = FinanceService.get_commission_amount('BUS', booking.total_amount)
-            owner_net = booking.total_amount - site_commission
-            if owner_net < Decimal('0.00'):
-                owner_net = Decimal('0.00')
+                site_commission = FinanceService.get_commission_amount('BUS', booking.total_amount)
+                owner_net = booking.total_amount - site_commission
+                if owner_net < Decimal('0.00'):
+                    owner_net = Decimal('0.00')
 
-            BusFinancialTransaction.objects.create(
-                booking=booking,
-                site_commission_from_owner=site_commission,
-                total_amount=booking.total_amount,
-                owner_net_payout=owner_net,
+                BusFinancialTransaction.objects.create(
+                    booking=booking,
+                    site_commission_from_owner=site_commission,
+                    total_amount=booking.total_amount,
+                    owner_net_payout=owner_net,
+                )
+
+                mpesa_response = MpesaService.initiate_stk_push(
+                    phone=booking.passenger_phone,
+                    amount=booking.total_amount,
+                    order_id=booking.booking_id,
+                )
+
+                BusBookingMpesaPayment.objects.create(
+                    booking=booking,
+                    merchant_request_id=mpesa_response.get('MerchantRequestID'),
+                    checkout_request_id=mpesa_response.get('CheckoutRequestID'),
+                    amount=booking.total_amount,
+                    phone_number=MpesaService.normalize_phone(booking.passenger_phone),
+                    raw_callback_data={"status": "PENDING_CALLBACK"},
+                )
+
+            response_serializer = BusBookingOrderSerializer(booking)
+            return self.send_response(
+                success=True,
+                message="Bus booking created successfully.",
+                data={
+                    "booking": response_serializer.data,
+                    "mpesa": mpesa_response,
+                },
+                status_code=status.HTTP_201_CREATED,
             )
-
-            mpesa_response = MpesaService.initiate_stk_push(
-                phone=booking.passenger_phone,
-                amount=booking.total_amount,
-                order_id=booking.booking_id,
+        except Exception as e:
+            return self.send_response(
+                success=False,
+                message="Booking or payment initiation failed.",
+                data={"detail": str(e)},
+                status_code=status.HTTP_400_BAD_REQUEST,
             )
-
-            BusBookingMpesaPayment.objects.create(
-                booking=booking,
-                merchant_request_id=mpesa_response.get('MerchantRequestID'),
-                checkout_request_id=mpesa_response.get('CheckoutRequestID'),
-                amount=booking.total_amount,
-                phone_number=MpesaService.normalize_phone(booking.passenger_phone),
-                raw_callback_data={"status": "PENDING_CALLBACK"},
-            )
-
-        response_serializer = BusBookingOrderSerializer(booking)
-        return self.send_response(
-            success=True,
-            message="Bus booking created successfully.",
-            data={
-                "booking": response_serializer.data,
-                "mpesa": mpesa_response,
-            },
-            status_code=status.HTTP_201_CREATED,
-        )
 
 
 class CancelOrderRefundView(BaseAPIView):

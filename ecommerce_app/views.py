@@ -5,7 +5,7 @@ from rest_framework import status
 from django.db.models import Q
 from delivery_app.models import DeliveryTask
 from django.contrib.contenttypes.models import ContentType
-
+from rest_framework.permissions import IsAuthenticated
 from orders.models import EcommerceOrder
 from rest_framework import permissions
 from .models import (
@@ -17,7 +17,7 @@ from .serializers import (
     ProductDetailSerializer, ProductCreateSerializer , ProductReviewSerializer
 )
 from .utils import BaseAPIView , StandardResultsSetPagination , IsEcommerceMerchant
-
+from rest_framework.views import APIView
 class EcomMerchantBaseView(BaseAPIView):
     """Helper base class to ensure only E-Commerce merchants proceed."""
     def check_permissions(self, request):
@@ -126,7 +126,7 @@ class ProductStepOneAPIView(EcomMerchantBaseView):
                     AttributeValue.objects.create(attribute=attribute_obj, value=val)
 
             return self.send_response(
-                data={"product_id": product.id}, 
+                data={"product_id": product.id, "id": product.id}, 
                 message="Base product created and linked to your merchant profile."
             )
             
@@ -170,16 +170,49 @@ class ProductVariantCreateAPIView(EcomMerchantBaseView):
         if not isinstance(variants_list, list):
             variants_list = []
 
+        # Validate all variants first to avoid DB IntegrityErrors
+        for index, v_data in enumerate(variants_list or []):
+            if isinstance(v_data, str):
+                try:
+                    v_data = json.loads(v_data)
+                except ValueError:
+                    return self.send_response(
+                        message=f"Invalid JSON string at index {index}.",
+                        status_code=400
+                    )
+            if not isinstance(v_data, dict):
+                return self.send_response(
+                    message=f"Variant at index {index} must be an object.",
+                    status_code=400
+                )
+
+            color_id = v_data.get('color_id')
+            if color_id:
+                if not Color.objects.filter(id=color_id).exists():
+                    return self.send_response(
+                        message=f"Color ID {color_id} in variant {index} does not exist.",
+                        status_code=400
+                    )
+
+            attr_ids = v_data.get('attribute_value_ids', [])
+            if attr_ids:
+                if not isinstance(attr_ids, list):
+                    return self.send_response(
+                        message=f"attribute_value_ids in variant {index} must be an array.",
+                        status_code=400
+                    )
+                existing_count = AttributeValue.objects.filter(id__in=attr_ids).count()
+                if existing_count != len(attr_ids):
+                    return self.send_response(
+                        message=f"One or more attribute_value_ids in variant {index} are invalid.",
+                        status_code=400
+                    )
+
         created_variants = []
         with transaction.atomic():
             for index, v_data in enumerate(variants_list or []):
                 if isinstance(v_data, str):
-                    try:
-                        v_data = json.loads(v_data)
-                    except ValueError:
-                        continue
-                if not isinstance(v_data, dict):
-                    continue
+                    v_data = json.loads(v_data)
 
                 variant = ProductVariant.objects.create(
                     product=product,
@@ -225,6 +258,40 @@ class ProductVariantDeleteAPIView(BaseAPIView):
                 status_code=status.HTTP_404_NOT_FOUND
             )
 
+class ProductToggleActiveAPIView(BaseAPIView):
+    """
+    Allows a merchant to toggle the 'is_active' status of their own product.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, product_id):
+        # 1. Fetch the merchant profile securely
+        merchant_profile = getattr(request.user, 'merchant_profile', None)
+        if not merchant_profile:
+            return self.send_response(
+                data={}, 
+                message="User does not have an associated merchant profile.", 
+                status=403
+            )
+
+        # 2. Find the product, ensuring it belongs strictly to this merchant
+        product = get_object_or_404(Product, id=product_id, merchant=merchant_profile)
+
+        # 3. Toggle the boolean value
+        product.is_active = not product.is_active
+        product.save(update_fields=['is_active'])  # update_fields improves performance
+
+        # 4. Return the new state
+        status_string = "activated" if product.is_active else "deactivated"
+        return self.send_response(
+            data={
+                "product_id": product.id,
+                "is_active": product.is_active
+            },
+            message=f"Product has been successfully {status_string}."
+        )
+
+
 
 class ProductFullDetailAPIView(EcomMerchantBaseView):
     def get(self, request, product_id):
@@ -251,7 +318,10 @@ class ProductEditAPIView(EcomMerchantBaseView):
         if serializer.is_valid():
             product = serializer.save()
            
-            return self.send_response(data={"product_id": product.id}, message="Updated successfully.")
+            return self.send_response(
+                data={"product_id": product.id, "id": product.id}, 
+                message="Updated successfully."
+            )
         return self.send_response(data=serializer.errors, status_code=400)
 
 class ProductDeleteAPIView(EcomMerchantBaseView):
@@ -410,7 +480,92 @@ class ProductlistForCustomerAPIView(BaseAPIView):
         return self.send_response(data=serializer.data)
     
     
-    
+class MerchantProductListAPIView(BaseAPIView):
+    # Ensure only logged-in merchants can access this endpoint
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        # 1. Base QuerySet: Isolate strictly to the logged-in merchant's products
+        # Note: We remove .filter(is_active=True) so merchants can see their drafts/hidden items.
+        merchant_profile = getattr(request.user, 'merchant_profile', None)
+        
+        if not merchant_profile:
+            return self.send_response(
+                data={}, 
+                message="User does not have an associated merchant profile.", 
+                status=403
+            )
+
+        queryset = Product.objects.filter(merchant=merchant_profile).select_related(
+            'category'
+        ).prefetch_related(
+            'variants__color', 
+            'variants__other_attributes'
+        )
+
+        # --- 2. SEARCH & CATEGORY ---
+        search_query = request.query_params.get('name')
+        if search_query:
+            queryset = queryset.filter(
+                Q(name__icontains=search_query) | 
+                Q(description__icontains=search_query)
+            )
+
+        category_query = request.query_params.get('category')
+        if category_query:
+            queryset = queryset.filter(category__name__iexact=category_query)
+
+        # --- 3. FILTER BY STATUS (Crucial for Merchants) ---
+        # Allows merchants to look specifically for 'active' or 'inactive' stock
+        status_query = request.query_params.get('is_active')
+        if status_query is not None:
+            is_active_bool = status_query.lower() in ['true', '1']
+            queryset = queryset.filter(is_active=is_active_bool)
+
+        # --- 4. PRICE RANGE FILTERING ---
+        min_price = request.query_params.get('min_price')
+        max_price = request.query_params.get('max_price')
+
+        if min_price:
+            queryset = queryset.filter(base_price__gte=min_price)
+        if max_price:
+            queryset = queryset.filter(base_price__lte=max_price)
+
+        # --- 5. SORTING ---
+        sort_by = request.query_params.get('sort_by')
+        
+        if sort_by == 'price_asc':
+            queryset = queryset.order_by('base_price')
+        elif sort_by == 'price_desc':
+            queryset = queryset.order_by('-base_price')
+        elif sort_by == 'stock_asc':
+            queryset = queryset.order_by('total_stock')
+        elif sort_by == 'stock_desc':
+            queryset = queryset.order_by('-total_stock')
+        else:
+            # Default sorting: Newest additions first
+            queryset = queryset.order_by('-created_at')
+
+        # --- 6. PAGINATION & RESPONSE ---
+        paginator = StandardResultsSetPagination()
+        page = paginator.paginate_queryset(queryset, request)
+        
+        if page is not None:
+            serializer = ProductDetailSerializer(page, many=True)
+            return self.send_response(
+                data={
+                    "count": paginator.page.paginator.count,
+                    "next": paginator.get_next_link(),
+                    "previous": paginator.get_previous_link(),
+                    "results": serializer.data
+                },
+                message="Merchant products retrieved successfully"
+            )
+
+        serializer = ProductDetailSerializer(queryset, many=True)
+        return self.send_response(data=serializer.data)
+
+
 class ProductDetailForCustomerAPIView(BaseAPIView):
     def get(self, request, product_id):
         product = get_object_or_404(Product.objects.select_related('category').prefetch_related(

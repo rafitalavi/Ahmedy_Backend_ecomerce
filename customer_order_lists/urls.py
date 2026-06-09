@@ -5,10 +5,14 @@ from .views import (
     CustomerHotelBookingListView, 
     CustomerBusBookingListView,
     CustomerRestaurantOrderDetailView,
-    CustomerBusBookingDetailView
+    CustomerBusBookingDetailView,
+    CustomerRecentActivitiesListView
 )
 
 urlpatterns = [
+    # Recent Activities list
+    path('recent/', CustomerRecentActivitiesListView.as_view()),
+
     # Each category has its own endpoint for the tabs
     path('ecomerce/orders/', CustomerEcommerceOrderListView.as_view()),
     
@@ -21,7 +25,4 @@ urlpatterns = [
     path('restaurants/orders/<str:order_id>/', CustomerRestaurantOrderDetailView.as_view()),
     path('hotels/orders/<str:booking_id>/', CustomerHotelBookingDetailView.as_view()),
     path('bus-services/orders/<str:booking_id>/', CustomerBusBookingDetailView.as_view()),
-
-    
-    # path('api/customer/activity/hotels/<str:booking_id>/', CustomerHotelOrderDetailView.as_view()),
 ]

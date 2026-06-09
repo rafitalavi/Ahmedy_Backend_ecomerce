@@ -90,6 +90,14 @@ class BusBookingCreateSerializer(serializers.Serializer):
     passenger_name = serializers.CharField(max_length=255)
     passenger_phone = serializers.CharField(max_length=15)
 
+    def validate_passenger_phone(self, value):
+        from .services import MpesaService
+        try:
+            MpesaService.normalize_phone(value)
+        except ValueError as e:
+            raise serializers.ValidationError(str(e))
+        return value
+
     def validate(self, attrs):
         try:
             trip = Trip.objects.get(id=attrs['trip_id'], is_active=True, status='SCHEDULED')

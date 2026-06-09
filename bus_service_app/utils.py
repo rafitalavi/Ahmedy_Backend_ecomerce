@@ -29,12 +29,25 @@ class BaseAPIView(APIView):
             "success": success,
             "message": message,
             "results": data if success else None,
+            "data": data if success else None,
             "errors": data if not success else None
         }, status=status_code)
 
+class IsBusMerchant(permissions.BasePermission):
+    """Custom permission to only allow Bus Merchants to access resources."""
+    def has_permission(self, request, view):
+        return (
+            request.user.is_authenticated and 
+            request.user.role == 'MERCHANT' and 
+            hasattr(request.user, 'merchant_profile') and
+            request.user.merchant_profile.merchant_type == 'BUS'
+        )
+
 class BusMerchantBaseView(BaseAPIView):
     """Helper base class to ensure only Bus merchants proceed."""
-    def check_permissions(self, request):
+    permission_classes = [IsBusMerchant]
+
+    def _check_merchant_permissions(self, request):
         user = request.user
         if not (user.is_authenticated and 
                 hasattr(user, 'merchant_profile') and 

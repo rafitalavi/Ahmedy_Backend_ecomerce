@@ -119,21 +119,58 @@ class HotelListSerializer(serializers.ModelSerializer):
     
 
 
+class HotelDetailRoomSerializer(serializers.ModelSerializer):
+    """Serializer for individual rooms in hotel detail view."""
+    class Meta:
+        model = Room
+        fields = ['id', 'room_number_or_name', 'max_persons', 'is_active']
+
+
+class HotelDetailCategorySerializer(serializers.ModelSerializer):
+    """Category serializer with active rooms and count for hotel detail."""
+    extra_images = ExtraImageSerializer(many=True, read_only=True)
+    rooms = serializers.SerializerMethodField()
+    total_rooms = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RoomCategory
+        fields = [
+            'id', 'name', 'cost_per_day', 'thumbnail',
+            'is_active', 'extra_images', 'total_rooms', 'rooms',
+        ]
+
+    def get_rooms(self, obj):
+        active_rooms = obj.rooms.filter(is_active=True)
+        return HotelDetailRoomSerializer(active_rooms, many=True).data
+
+    def get_total_rooms(self, obj):
+        return obj.rooms.filter(is_active=True).count()
+
+
 class HotelDetailSerializer(serializers.ModelSerializer):
-    # Using the existing RoomCategorySerializer which already has available_rooms_count
-    room_categories = RoomCategorySerializer(many=True, read_only=True)
+    room_categories = serializers.SerializerMethodField()
     banners = MerchantBannerSerializer(many=True, read_only=True)
     average_rating = serializers.SerializerMethodField()
-    # distance = serializers.ReadOnlyField(default="2.3km") 
+    total_rooms = serializers.SerializerMethodField()
 
     class Meta:
         model = MerchantProfile
         fields = [
-            'id', 'shop_name', 'logo', 'merchant_type', 
-            'city', 'average_rating', 'banners',
-            'room_categories'  # This adds the categories + room counts
+            'id', 'shop_name', 'logo', 'merchant_type',
+            'city', 'average_rating', 'total_rooms', 'banners',
+            'room_categories',
         ]
 
     def get_average_rating(self, obj):
         avg = obj.hotel_reviews.aggregate(Avg('rating'))['rating__avg']
         return round(avg, 1) if avg else 0.0
+
+    def get_room_categories(self, obj):
+        active_categories = obj.room_categories.filter(is_active=True)
+        return HotelDetailCategorySerializer(active_categories, many=True).data
+
+    def get_total_rooms(self, obj):
+        return Room.objects.filter(
+            category__merchant=obj,
+            is_active=True
+        ).count()

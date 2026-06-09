@@ -181,14 +181,22 @@ class NearbyRestaurantAPIView(APIView):
                 )
 
             # 2. Call the utility function
-            # We convert to float because query_params are strings
             nearby_restaurants = get_nearby_merchants(
                 latitude=float(lat),
                 longitude=float(lng),
-                radius_km=1.0
+                radius_km=5.0
             )
 
-            # 3. Serialize and return
+            # 3. Search filters
+            shop_name = request.query_params.get('shop_name')
+            city = request.query_params.get('city')
+
+            if shop_name:
+                nearby_restaurants = nearby_restaurants.filter(shop_name__icontains=shop_name)
+            if city:
+                nearby_restaurants = nearby_restaurants.filter(city__icontains=city)
+
+            # 4. Serialize and return
             serializer = MerchantProfileSerializer(nearby_restaurants, many=True)
             return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -213,10 +221,17 @@ class MerchantStoreDetailAPIView(APIView):
     def get(self, request, merchant_id):
         try:
             # Use select_related/prefetch_related to make it faster
-            merchant = MerchantProfile.objects.prefetch_related('banners', 'food_categories').get(id=merchant_id)
+            merchant = MerchantProfile.objects.select_related('user').prefetch_related('banners', 'food_categories').get(id=merchant_id)
             
             banners = merchant.banners.all()
             categories = merchant.food_categories.filter(is_active=True)
+
+            # Average rating across all food reviews for this merchant
+            from django.db.models import Avg
+            avg_rating = FoodReview.objects.filter(
+                food__merchant=merchant
+            ).aggregate(avg=Avg('rating'))['avg']
+            avg_rating = round(avg_rating, 1) if avg_rating else 0.0
 
             return Response({
                 "merchant_info": {
@@ -225,6 +240,16 @@ class MerchantStoreDetailAPIView(APIView):
                     "logo": merchant.logo.url if merchant.logo else None,
                     "opening_time": merchant.opening_time,
                     "closing_time": merchant.closing_time,
+                    "average_rating": avg_rating,
+                    "phone": merchant.user.phone_number,
+                    "email": merchant.user.email,
+                    "location": {
+                        "latitude": float(merchant.latitude) if merchant.latitude else None,
+                        "longitude": float(merchant.longitude) if merchant.longitude else None,
+                        "city": merchant.city,
+                        "area": merchant.area_locality,
+                        "road_street": merchant.road_street,
+                    },
                 },
                 "banners": MerchantBannerSerializer(banners, many=True).data,
                 "categories": CategorySerializer(categories, many=True).data
@@ -502,4 +527,109 @@ class MerchantUpdateOrderStatusView(BaseAPIView):
             success=True,
             message=f"Order updated to {new_status}.",
             data={"order_id": order.order_id, "status": order.status}
+        )
+
+
+# ==========================================
+#  RESTAURANT MERCHANT DASHBOARD
+# ==========================================
+
+from django.db.models import Avg, Count, Sum, Q
+from datetime import timedelta
+from django.utils.timezone import localdate
+
+class RestaurantMerchantDashboardAPIView(BaseAPIView):
+    """
+    Dashboard for Restaurant merchants.
+    Returns: today's orders, active orders, total revenue, 
+    revenue growth, average rating, and recent orders.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsRestaurantMerchant]
+
+    def get(self, request):
+        merchant_profile = request.user.merchant_profile
+        today = localdate()
+        yesterday = today - timedelta(days=1)
+
+        # 1. Today's Orders (paid orders created today)
+        todays_orders = ResturantOrder.objects.filter(
+            merchant=merchant_profile,
+            is_paid=True,
+            created_at__date=today
+        ).count()
+
+        # 2. Active Orders (non-terminal statuses)
+        active_orders = ResturantOrder.objects.filter(
+            merchant=merchant_profile,
+            is_paid=True,
+            status__in=['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'ASSIGNED', 'ON_THE_WAY']
+        ).count()
+
+        # 3. Total Revenue (all-time paid orders)
+        total_revenue = ResturantOrder.objects.filter(
+            merchant=merchant_profile,
+            is_paid=True
+        ).aggregate(total=Sum('total_amount'))['total'] or 0.0
+
+        # Revenue growth: today vs yesterday
+        revenue_today = ResturantOrder.objects.filter(
+            merchant=merchant_profile,
+            is_paid=True,
+            created_at__date=today
+        ).aggregate(total=Sum('total_amount'))['total'] or 0.0
+
+        revenue_yesterday = ResturantOrder.objects.filter(
+            merchant=merchant_profile,
+            is_paid=True,
+            created_at__date=yesterday
+        ).aggregate(total=Sum('total_amount'))['total'] or 0.0
+
+        if revenue_yesterday > 0:
+            growth_pct = round(((revenue_today - revenue_yesterday) / revenue_yesterday) * 100, 1)
+        else:
+            growth_pct = 0.0
+
+        # 4. Average Rating (across all food items belonging to this merchant)
+        avg_rating = FoodReview.objects.filter(
+            food__merchant=merchant_profile
+        ).aggregate(avg=Avg('rating'))['avg']
+        avg_rating = round(avg_rating, 1) if avg_rating else 0.0
+
+        # 5. Recent Orders (last 10)
+        recent_orders = ResturantOrder.objects.filter(
+            merchant=merchant_profile
+        ).order_by('-created_at')[:10]
+
+        orders_data = []
+        for order in recent_orders:
+            orders_data.append({
+                "order_id": order.order_id,
+                "customer_name": order.customer.full_name,
+                "customer_phone": order.customer.phone_number,
+                "total_amount": float(order.total_amount),
+                "delivery_fee": float(order.delivery_fee),
+                "status": order.status,
+                "is_paid": order.is_paid,
+                "created_at": order.created_at,
+                "items_count": order.items.count(),
+            })
+
+        data = {
+            "merchant_name": merchant_profile.shop_name,
+            "logo": request.build_absolute_uri(merchant_profile.logo.url) if merchant_profile.logo else None,
+            "average_rating": avg_rating,
+            "stats": {
+                "todays_orders": todays_orders,
+                "active_orders": active_orders,
+                "total_revenue": float(total_revenue),
+                "revenue_today": float(revenue_today),
+                "revenue_growth_percentage": growth_pct,
+            },
+            "recent_orders": orders_data,
+        }
+
+        return self.send_response(
+            success=True,
+            message="Restaurant dashboard data retrieved successfully.",
+            data=data
         )

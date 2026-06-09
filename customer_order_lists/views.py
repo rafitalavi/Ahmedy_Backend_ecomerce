@@ -12,7 +12,8 @@ from .serializers import (
     RestaurantOrderSerializer,      
     HotelBookingOrderSerializer,
     BusBookingOrderSerializer,
-    BusBookingOrderDetailSerializer
+    BusBookingOrderDetailSerializer,
+    CustomerRecentActivitySerializer
     )
 
 
@@ -172,5 +173,34 @@ class CustomerBusBookingDetailView(BaseAPIView):
         return self.send_response(
             success=True,
             message="Bus booking details retrieved successfully.",
+            data=serializer.data
+        )
+
+
+class CustomerRecentActivitiesListView(BaseAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        
+        # Query up to 6 recent records for each category to ensure we get enough items for combining
+        ecom_orders = list(EcommerceOrder.objects.filter(customer=user).select_related('merchant').order_by('-created_at')[:6])
+        rest_orders = list(ResturantOrder.objects.filter(customer=user).select_related('merchant').order_by('-created_at')[:6])
+        bus_bookings = list(BusBookingOrder.objects.filter(customer=user).select_related('trip', 'trip__bus', 'trip__merchant').order_by('-created_at')[:6])
+        hotel_bookings = list(HotelBookingOrder.objects.filter(customer=user).select_related('merchant').order_by('-created_at')[:6])
+
+        # Combine all queries
+        combined = ecom_orders + rest_orders + bus_bookings + hotel_bookings
+
+        # Sort the combined list by 'created_at' descending
+        combined.sort(key=lambda x: x.created_at, reverse=True)
+
+        # Slice to return only the last 6 overall
+        recent_activities = combined[:6]
+
+        serializer = CustomerRecentActivitySerializer(recent_activities, many=True, context={'request': request})
+        return self.send_response(
+            success=True,
+            message="Recent activities retrieved successfully.",
             data=serializer.data
         )

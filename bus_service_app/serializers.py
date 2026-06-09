@@ -2,6 +2,7 @@ from rest_framework import serializers
 from django.db import transaction
 from django.db.models import Avg
 from .models import Trip, TripPoint, Bus, Seat, BusMerchantReview
+import json
 
 # --- Merchant Management Serializers ---
 
@@ -15,7 +16,18 @@ class BusSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Bus
-        fields = ['id', 'registration_number', 'image', 'total_seats_count', 'rows', 'columns', 'seats']
+        fields = ['id', 'registration_number', 'image', 'total_seats_count', 'rows', 'columns', 'seats' , 'is_active']
+        read_only_fields = ['created_at', 'updated_at']
+
+    def to_internal_value(self, data):
+        # When sent as multipart/form-data, 'seats' arrives as a JSON string
+        if hasattr(data, 'getlist') and isinstance(data.get('seats'), str):
+            try:
+                data = data.copy()  # make QueryDict mutable
+                data['seats'] = json.loads(data['seats'])
+            except (json.JSONDecodeError, TypeError):
+                pass
+        return super().to_internal_value(data)
 
     @transaction.atomic
     def create(self, validated_data):
@@ -47,6 +59,7 @@ class TripPointSerializer(serializers.ModelSerializer):
 class TripSerializer(serializers.ModelSerializer):
     points = TripPointSerializer(many=True)
     merchant = serializers.ReadOnlyField(source='merchant.id')
+    bus_image = serializers.ImageField(source='bus.image', read_only=True)
 
     class Meta:
         model = Trip
@@ -138,13 +151,35 @@ class TripDetailSerializer(serializers.ModelSerializer):
         ]
 
     def get_bus_details(self, obj):
+        from orders.models import BusBookingOrder, BusBookingSeatOrder
+        booked_seat_ids = set(BusBookingSeatOrder.objects.filter(
+            booking__trip=obj,
+            booking__status__in=[
+                BusBookingOrder.BookingStatus.PENDING,
+                BusBookingOrder.BookingStatus.CONFIRMED,
+                BusBookingOrder.BookingStatus.OCCUPIED,
+                BusBookingOrder.BookingStatus.COMPLETED
+            ]
+        ).values_list('seat_id', flat=True))
+
+        seats_data = []
+        for seat in obj.bus.seats.all():
+            seats_data.append({
+                "id": seat.id,
+                "seat_number": seat.seat_number,
+                "row_index": seat.row_index,
+                "column_index": seat.column_index,
+                "is_active": seat.is_active,
+                "is_booked": seat.id in booked_seat_ids
+            })
+
         return {
             "registration_number": obj.bus.registration_number,
             "image": obj.bus.image.url if obj.bus.image else None,
             "total_seats": obj.bus.total_seats_count,
             "rows": obj.bus.rows,
             "columns": obj.bus.columns,
-            "seats": SeatDetailSerializer(obj.bus.seats.all(), many=True).data
+            "seats": seats_data
         }
 
     def get_merchant_info(self, obj):

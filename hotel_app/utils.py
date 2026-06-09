@@ -13,6 +13,7 @@ class BaseAPIView(APIView):
             "success": success,
             "message": message,
             "results": data if success else None,
+            "data": data if success else None,
             "errors": data if not success else None
         }, status=status_code)
         
@@ -21,6 +22,17 @@ class IsCustomer(permissions.BasePermission):
     """Custom permission to only allow Customers to post reviews."""
     def has_permission(self, request, view):
         return request.user.is_authenticated and request.user.role == 'CUSTOMER'
+
+
+class IsHotelMerchant(permissions.BasePermission):
+    """Custom permission to only allow Hotel Merchants to access resources."""
+    def has_permission(self, request, view):
+        return (
+            request.user.is_authenticated and 
+            request.user.role == 'MERCHANT' and 
+            hasattr(request.user, 'merchant_profile') and
+            request.user.merchant_profile.merchant_type == 'HOTEL'
+        )
 
 
 # ==================== Hotel Booking Utility Functions ====================

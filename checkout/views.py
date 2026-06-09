@@ -41,17 +41,69 @@ class CartManagerAPIView(BaseAPIView):
         color_id = request.data.get('color_id')
         instruction = request.data.get('instruction', "")
 
-        item, created = CartItem.objects.get_or_create(
-            user=request.user, product_id=product_id, 
-            variant_id=variant_id, color_id=color_id,
-            defaults={'instruction': instruction}
-        )
-        if not created:
-            item.quantity += 1
-            item.save()
+        if not variant_id or variant_id == 0 or variant_id == '0':
+            variant_id = None
+        if not color_id or color_id == 0 or color_id == '0':
+            color_id = None
 
-        self.sync_and_broadcast(request.user)
-        return self.send_response(message="Added to cart.")
+        try:
+            quantity = int(request.data.get('quantity', 1))
+            if quantity < 1:
+                quantity = 1
+        except (TypeError, ValueError):
+            quantity = 1
+
+        # Validate existence of product, variant, and color
+        from ecommerce_app.models import Product, ProductVariant, Color
+
+        try:
+            product = Product.objects.get(id=product_id)
+        except Product.DoesNotExist:
+            return self.send_response(
+                success=False,
+                message="Product does not exist.",
+                status_code=400
+            )
+
+        if variant_id:
+            try:
+                ProductVariant.objects.get(id=variant_id, product=product)
+            except ProductVariant.DoesNotExist:
+                return self.send_response(
+                    success=False,
+                    message="Product variant does not exist or does not belong to this product.",
+                    status_code=400
+                )
+
+        if color_id:
+            try:
+                Color.objects.get(id=color_id)
+            except Color.DoesNotExist:
+                return self.send_response(
+                    success=False,
+                    message="Color does not exist.",
+                    status_code=400
+                )
+
+        try:
+            item, created = CartItem.objects.get_or_create(
+                user=request.user, product_id=product_id, 
+                variant_id=variant_id, color_id=color_id,
+                defaults={'instruction': instruction, 'quantity': quantity}
+            )
+            if not created:
+                item.quantity += quantity
+                item.save()
+
+            self.sync_and_broadcast(request.user)
+            return self.send_response(message="Added to cart.")
+        except Exception as e:
+            return self.send_response(
+                success=False,
+                message="Could not add item to cart.",
+                data={"detail": str(e)},
+                status_code=400
+            )
 
     def patch(self, request):
         """DECREMENT / REMOVE ONE"""

@@ -39,6 +39,7 @@ class BaseAPIView(APIView):
             "success": success,
             "message": message,
             "results": data if success else None,
+            "data": data if success else None,
             "errors": data if not success else None
         }, status=status_code)
 

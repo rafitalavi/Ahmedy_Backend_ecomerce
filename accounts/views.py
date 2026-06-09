@@ -395,6 +395,7 @@ class VerifyDeliverySignupAPIView(APIView):
             city=pending.get("city"),
             district=pending.get("district"),
             postal_code=pending.get("postal_code"),
+            siret_number=pending.get("siret_number"),
         )
 
         # 🔥 Attach FILES

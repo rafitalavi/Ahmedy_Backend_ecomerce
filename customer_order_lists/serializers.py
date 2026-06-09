@@ -140,3 +140,60 @@ class BusBookingOrderDetailSerializer(serializers.ModelSerializer):
             'pickup', 'dropoff', 'total_amount', 'status', 
             'is_paid', 'seats', 'created_at'
         ]
+
+class CustomerRecentActivitySerializer(serializers.Serializer):
+    id = serializers.CharField()
+    order_id = serializers.SerializerMethodField()
+    service_type = serializers.SerializerMethodField()
+    title = serializers.SerializerMethodField()
+    image = serializers.SerializerMethodField()
+    total_amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    status = serializers.CharField()
+    is_paid = serializers.BooleanField()
+    created_at = serializers.DateTimeField()
+
+    def get_order_id(self, obj):
+        if hasattr(obj, 'order_id'):
+            return obj.order_id
+        elif hasattr(obj, 'booking_id'):
+            return obj.booking_id
+        return str(obj.id)
+
+    def get_service_type(self, obj):
+        if isinstance(obj, EcommerceOrder):
+            return "ECOMMERCE"
+        elif isinstance(obj, ResturantOrder):
+            return "RESTAURANT"
+        elif isinstance(obj, BusBookingOrder):
+            return "BUS"
+        elif isinstance(obj, HotelBookingOrder):
+            return "HOTEL"
+        return "UNKNOWN"
+
+    def get_title(self, obj):
+        if isinstance(obj, EcommerceOrder):
+            return obj.merchant.shop_name if obj.merchant else "E-Commerce Order"
+        elif isinstance(obj, ResturantOrder):
+            return obj.merchant.shop_name if obj.merchant else "Restaurant Order"
+        elif isinstance(obj, BusBookingOrder):
+            return obj.trip.trip_name if obj.trip else "Bus Booking"
+        elif isinstance(obj, HotelBookingOrder):
+            return obj.merchant.shop_name if obj.merchant else "Hotel Booking"
+        return ""
+
+    def get_image(self, obj):
+        request = self.context.get('request')
+        logo = None
+        if isinstance(obj, (EcommerceOrder, ResturantOrder, HotelBookingOrder)):
+            logo = obj.merchant.logo if obj.merchant else None
+        elif isinstance(obj, BusBookingOrder):
+            logo = obj.trip.bus.image if (obj.trip and obj.trip.bus) else None
+            if not logo and obj.trip and obj.trip.merchant:
+                logo = obj.trip.merchant.logo
+
+        if logo:
+            try:
+                return request.build_absolute_uri(logo.url) if request else logo.url
+            except Exception:
+                return str(logo)
+        return None

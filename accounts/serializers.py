@@ -211,13 +211,24 @@ class DeliverySignupSerializer(serializers.ModelSerializer):
     phone_number = serializers.CharField(max_length=20, required=False)
     country_id = serializers.IntegerField(required=False)
 
+    def validate_email(self, value):
+        return value.lower().strip()
+
+    def validate_phone_number(self, value):
+        return value.strip() if value else value
+
+    def validate_country_id(self, value):
+        if value is not None and not CountryCurrency.objects.filter(id=value).exists():
+            raise serializers.ValidationError("Invalid country selected.")
+        return value
+
     class Meta:
         model = DeliveryProfile
         fields = [
             # DeliveryProfile fields
             'about', 'age', 'gender', 'last_achieved_degree',
             'road_street', 'house_no', 'floor_no', 'area_locality',
-            'city', 'district', 'postal_code',
+            'city', 'district', 'postal_code', 'siret_number',
             
             # File fields
             'selfie_photo', 'bike_registration', 'driving_license',

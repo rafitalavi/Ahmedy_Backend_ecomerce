@@ -1,0 +1,42 @@
+stages:
+  - deploy
+
+deploy_to_production:
+  stage: deploy
+  image: alpine:latest
+  before_script:
+    - 'which ssh-agent || ( apk add --no-cache openssh-client )'
+    - eval $(ssh-agent -s)
+    
+    # Injected Private Key block
+    - echo "-----BEGIN OPENSSH PRIVATE KEY-----
+      b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
+      QyNTUxOQAAACBAI8lhp1mzkG77gKZ0nY8tl8t01oGcZq4Km1ZBN8pgcAAAAJgVZZQwFWWU
+      MAAAAAtzc2gtZWQyNTUxOQAAACBAI8lhp1mzkG77gKZ0nY8tl8t01oGcZq4Km1ZBN8pgcA
+      AAAEByoTNJYu9odl7VjKPVeDjrWWrtuwMvxEkBmqVlLS40KUAjyWGnWbOQbvuApnSdjy2X
+      y3TWgZxmrgqbVkE3ymBwAAAAEmdpdGxhYi1jaWNkQGFobWVkeQECAw==
+      -----END OPENSSH PRIVATE KEY-----" | tr -d '\r' | ssh-add -
+    
+
+  
+      
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - ssh-keyscan -H "72.61.138.61" >> ~/.ssh/known_hosts
+    - chmod 644 ~/.ssh/known_hosts
+
+  script:
+    - echo "Beginning automated production infrastructure deployment..."
+    - |
+      ssh root@72.61.138.61 "
+        cd /var/www/ahmedy_project/ahmedy &&
+        git pull origin main &&
+        /var/www/ahmedy_project/venv/bin/pip install -r requirements.txt &&
+        /var/www/ahmedy_project/venv/bin/python manage.py migrate --noinput &&
+        /var/www/ahmedy_project/venv/bin/python manage.py collectstatic --noinput &&
+        sudo chown -R root:www-data /var/www/ahmedy_project &&
+        sudo chmod -R 755 /var/www/ahmedy_project &&
+        sudo systemctl restart uvicorn gunicorn celery celerybeat
+      "
+  only:
+    - main

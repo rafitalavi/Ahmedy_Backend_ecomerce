@@ -18,7 +18,7 @@ deploy_to_production:
       -----END OPENSSH PRIVATE KEY-----" | tr -d '\r' | ssh-add -
     
 
-  
+
       
     - mkdir -p ~/.ssh
     - chmod 700 ~/.ssh
@@ -39,4 +39,4 @@ deploy_to_production:
         sudo systemctl restart uvicorn gunicorn celery celerybeat
       "
   only:
-    - main
+    - dev

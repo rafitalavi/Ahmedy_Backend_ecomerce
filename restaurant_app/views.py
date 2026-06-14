@@ -5,7 +5,7 @@ from .serializers import FoodCategorySerializer, FoodSerializer, FoodExtraImageS
 from rest_framework.views import APIView
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import IsAuthenticated
-from .utils import CustomResponseMixin, IsRestaurantMerchant , BaseAPIView
+from .utils import CustomResponseMixin, IsRestaurantMerchant , BaseAPIView, calculate_distance
 from rest_framework import status
 from accounts.models import MerchantProfile
 from orders.models import ResturantOrder, ResturantOrderItem
@@ -13,6 +13,8 @@ from rest_framework.permissions import IsAuthenticatedOrReadOnly
 from rest_framework import status, permissions
 from delivery_app.models import DeliveryTask
 from django.db import transaction
+from django.contrib.contenttypes.models import ContentType
+from notifications_app.models import Notification
 
 class CategoryListCreateView(APIView, CustomResponseMixin):
     permission_classes = [IsAuthenticated, IsRestaurantMerchant]
@@ -431,12 +433,20 @@ class MerchantOrderDetailView(BaseAPIView):
                     recipient=order.customer,
                     notification_type='ORDER_UPDATE',
                     title="Order Ready!",
-                    message=f"Your order from {order.merchant.business_name} is ready for pickup.",
+                    message=f"Your order from {order.merchant.shop_name} is ready for pickup.",
                     data={"order_id": order.order_id, "status": "READY"}
                 )
 
                 # Create Delivery Task
-                task, created = DeliveryTask.objects.get_or_create(resturant_order=order)
+                restaurant_order_type = ContentType.objects.get_for_model(order)
+                task, created = DeliveryTask.objects.get_or_create(
+                    content_type=restaurant_order_type,
+                    object_id=order.id,
+                    defaults={
+                        'status': DeliveryTask.TaskStatus.AVAILABLE,
+                        'delivery_boy_fee': order.delivery_fee
+                    }
+                )
                 
                 if created:
                     from user_locations.models import DeliveryLiveLocation
@@ -462,16 +472,16 @@ class MerchantOrderDetailView(BaseAPIView):
                             )
                             if dist <= 5.0:  # 5km radius
                                 nearby_couriers.append((courier_user, dist))
-
+ 
                     # Notify Nearby Couriers
                     for courier_user, dist in nearby_couriers:
                         Notification.objects.create(
                             recipient=courier_user,
                             notification_type='DELIVERY_TASK',
                             title="New Delivery Available",
-                            message=f"New pickup at {order.merchant.business_name} ({round(dist, 2)}km away)",
+                            message=f"New pickup at {order.merchant.shop_name} ({round(dist, 2)}km away)",
                             data={
-                                "task_id": task.id,
+                                "task_id": task.task_id,
                                 "order_id": order.order_id,
                                 "distance": dist
                             }
@@ -518,8 +528,9 @@ class MerchantUpdateOrderStatusView(BaseAPIView):
         # 3. Synchronize with DeliveryTask
         # If order is ON_THE_WAY, DeliveryTask must be PICKED_UP
         if new_status == ResturantOrder.ResturantOrderStatus.ON_THE_WAY:
-            if hasattr(order, 'delivery_job'):
-                task = order.delivery_job
+            restaurant_order_type = ContentType.objects.get_for_model(order)
+            task = DeliveryTask.objects.filter(content_type=restaurant_order_type, object_id=order.id).first()
+            if task:
                 task.status = DeliveryTask.TaskStatus.PICKED_UP
                 task.save()
 

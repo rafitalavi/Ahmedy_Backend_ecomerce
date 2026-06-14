@@ -58,7 +58,7 @@ def send_pickup_emails(task):
             f"{details['courier_name']} and is on its way to you.\n\n"
             f"Delivery Address: {details['destination_address']}\n\n"
             f"Thank you for your patience!\n"
-            f"— Ahmedy Team"
+             f"— Ahmedy Team"
         )
         messages.append((subject, body, from_email, [details['customer_email']]))
 

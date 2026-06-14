@@ -177,6 +177,47 @@ class MpesaPayment(models.Model):
     def __str__(self):
         return f"Payment for {self.order.order_id} - {self.mpesa_receipt_number}"
 
+    def save(self, *args, **kwargs):
+        from django.conf import settings
+        is_mock = False
+        if getattr(settings, 'DEBUG', False):
+            if (self.checkout_request_id and self.checkout_request_id.startswith('mock-')) or \
+               (self.merchant_request_id and self.merchant_request_id.startswith('mock-')):
+                is_mock = True
+
+        if is_mock and not self.is_successful:
+            self.is_successful = True
+            if not self.mpesa_receipt_number:
+                import secrets
+                self.mpesa_receipt_number = f"MCK{secrets.token_hex(4).upper()}"
+            self.raw_callback_data = {"status": "SUCCESS", "mock": True}
+
+        super().save(*args, **kwargs)
+
+        if is_mock and self.is_successful:
+            order = self.order
+            if not order.is_paid:
+                order.is_paid = True
+                order.status = 'CONFIRMED'
+                order.save()
+                
+                # Reduce stock
+                for order_item in order.items.all():
+                    if order_item.variant_id and order_item.variant:
+                        order_item.variant.stock -= order_item.quantity
+                        order_item.variant.save()
+                    elif order_item.product_id and order_item.product:
+                        order_item.product.total_stock -= order_item.quantity
+                        order_item.product.save()
+                        
+                # Send email
+                try:
+                    from orders.utils import send_order_confirmation_email
+                    send_order_confirmation_email(order, 'ecommerce')
+                except Exception as e:
+                    print(f"[MPESA-MOCK] Error sending ecommerce confirmation email: {e}")
+
+
 
 class ResturantMpesaPayment(models.Model):
     order = models.OneToOneField(ResturantOrder, on_delete=models.CASCADE, related_name='payment_record')
@@ -195,6 +236,37 @@ class ResturantMpesaPayment(models.Model):
 
     def __str__(self):
         return f"Restaurant payment for {self.order.order_id} - {self.mpesa_receipt_number}"
+
+    def save(self, *args, **kwargs):
+        from django.conf import settings
+        is_mock = False
+        if getattr(settings, 'DEBUG', False):
+            if (self.checkout_request_id and self.checkout_request_id.startswith('mock-')) or \
+               (self.merchant_request_id and self.merchant_request_id.startswith('mock-')):
+                is_mock = True
+
+        if is_mock and not self.is_successful:
+            self.is_successful = True
+            if not self.mpesa_receipt_number:
+                import secrets
+                self.mpesa_receipt_number = f"MCK{secrets.token_hex(4).upper()}"
+            self.raw_callback_data = {"status": "SUCCESS", "mock": True}
+
+        super().save(*args, **kwargs)
+
+        if is_mock and self.is_successful:
+            order = self.order
+            if not order.is_paid:
+                order.is_paid = True
+                order.status = 'CONFIRMED'
+                order.save()
+                
+                try:
+                    from orders.utils import send_order_confirmation_email
+                    send_order_confirmation_email(order, 'restaurant')
+                except Exception as e:
+                    print(f"[MPESA-MOCK] Error sending restaurant confirmation email: {e}")
+
     
     
 class UserPayout(models.Model):
@@ -304,6 +376,37 @@ class BusBookingMpesaPayment(models.Model):
 
     def __str__(self):
         return f"Bus booking payment for {self.booking.booking_id} - {self.mpesa_receipt_number}"
+
+    def save(self, *args, **kwargs):
+        from django.conf import settings
+        is_mock = False
+        if getattr(settings, 'DEBUG', False):
+            if (self.checkout_request_id and self.checkout_request_id.startswith('mock-')) or \
+               (self.merchant_request_id and self.merchant_request_id.startswith('mock-')):
+                is_mock = True
+
+        if is_mock and not self.is_successful:
+            self.is_successful = True
+            if not self.mpesa_receipt_number:
+                import secrets
+                self.mpesa_receipt_number = f"MCK{secrets.token_hex(4).upper()}"
+            self.raw_callback_data = {"status": "SUCCESS", "mock": True}
+
+        super().save(*args, **kwargs)
+
+        if is_mock and self.is_successful:
+            booking = self.booking
+            if not booking.is_paid:
+                booking.is_paid = True
+                booking.status = 'CONFIRMED'
+                booking.save()
+                
+                try:
+                    from orders.utils import send_order_confirmation_email
+                    send_order_confirmation_email(booking, 'bus')
+                except Exception as e:
+                    print(f"[MPESA-MOCK] Error sending bus confirmation email: {e}")
+
 
 
 class BusFinancialTransaction(models.Model):
@@ -426,6 +529,37 @@ class HotelBookingMpesaPayment(models.Model):
 
     def __str__(self):
         return f"Hotel payment {self.booking.booking_id} - {self.mpesa_receipt_number}"
+
+    def save(self, *args, **kwargs):
+        from django.conf import settings
+        is_mock = False
+        if getattr(settings, 'DEBUG', False):
+            if (self.checkout_request_id and self.checkout_request_id.startswith('mock-')) or \
+               (self.merchant_request_id and self.merchant_request_id.startswith('mock-')):
+                is_mock = True
+
+        if is_mock and not self.is_successful:
+            self.is_successful = True
+            if not self.mpesa_receipt_number:
+                import secrets
+                self.mpesa_receipt_number = f"MCK{secrets.token_hex(4).upper()}"
+            self.raw_callback_data = {"status": "SUCCESS", "mock": True}
+
+        super().save(*args, **kwargs)
+
+        if is_mock and self.is_successful:
+            booking = self.booking
+            if not booking.is_paid:
+                booking.is_paid = True
+                booking.status = 'CONFIRMED'
+                booking.save()
+                
+                try:
+                    from orders.utils import send_order_confirmation_email
+                    send_order_confirmation_email(booking, 'hotel')
+                except Exception as e:
+                    print(f"[MPESA-MOCK] Error sending hotel confirmation email: {e}")
+
 
 
 class HotelFinancialTransaction(models.Model):

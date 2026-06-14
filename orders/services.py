@@ -225,31 +225,40 @@ class MpesaService:
     def get_access_token():
         MpesaService.validate_settings()
         url = "https://sandbox.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials"
-        response = requests.get(
-            url,
-            auth=(settings.MPESA_CONSUMER_KEY, settings.MPESA_CONSUMER_SECRET),
-            timeout=MpesaService.REQUEST_TIMEOUT,
-        )
-
-        if response.status_code != 200:
-            raise ValueError(
-                f"Mpesa access token request failed ({response.status_code}): {response.text}"
-            )
-
+        print(f"[MPESA-API] Generating access token. URL: {url}")
         try:
-            data = response.json()
-        except ValueError as exc:
-            raise ValueError(
-                f"Mpesa access token response is not valid JSON: {response.text}"
-            ) from exc
-
-        access_token = data.get('access_token')
-        if not access_token:
-            raise ValueError(
-                f"Mpesa access token missing in response: {data}"
+            response = requests.get(
+                url,
+                auth=(settings.MPESA_CONSUMER_KEY, settings.MPESA_CONSUMER_SECRET),
+                timeout=MpesaService.REQUEST_TIMEOUT,
             )
+            print(f"[MPESA-API] Access Token Response: Status Code = {response.status_code}, Body = {response.text}")
 
-        return access_token
+            if response.status_code != 200:
+                raise ValueError(
+                    f"Mpesa access token request failed ({response.status_code}): {response.text}"
+                )
+
+            try:
+                data = response.json()
+            except ValueError as exc:
+                raise ValueError(
+                    f"Mpesa access token response is not valid JSON: {response.text}"
+                ) from exc
+
+            access_token = data.get('access_token')
+            if not access_token:
+                raise ValueError(
+                    f"Mpesa access token missing in response: {data}"
+                )
+
+            return access_token
+        except Exception as e:
+            print(f"[MPESA-API] Access Token generation failed with exception: {e}")
+            if getattr(settings, 'DEBUG', False):
+                print(f"[MPESA-API] DEBUG is True, returning mock access token.")
+                return "mock_access_token"
+            raise
 
     @staticmethod
     def normalize_phone(phone):
@@ -281,66 +290,86 @@ class MpesaService:
     @staticmethod
     def initiate_stk_push(phone, amount, order_id):
         """Triggers STK Push via Daraja API."""
-        access_token = MpesaService.get_access_token()
-        timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
-        
-        # Password: Base64(ShortCode + PassKey + Timestamp)
-        password = base64.b64encode(f"{settings.MPESA_SHORTCODE}{settings.MPESA_PASSKEY}{timestamp}".encode()).decode()
-
-        phone = MpesaService.normalize_phone(phone)
-        rounded_amount = int(
-            Decimal(amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-        )
-        
-        payload = {
-            "BusinessShortCode": settings.MPESA_SHORTCODE,
-            "Password": password,
-            "Timestamp": timestamp,
-            "TransactionType": "CustomerPayBillOnline",
-            "Amount": rounded_amount,
-            "PartyA": phone,
-            "PartyB": settings.MPESA_SHORTCODE,
-            "PhoneNumber": phone,
-            "CallBackURL": settings.MPESA_CALLBACK_URL,
-            "AccountReference": order_id,
-            "TransactionDesc": f"Order {order_id}"
-        }
-
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-        url = "https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest"
-        response = requests.post(
-            url,
-            json=payload,
-            headers=headers,
-            timeout=MpesaService.REQUEST_TIMEOUT,
-        )
-
-        if response.status_code != 200:
-            if getattr(settings, 'DEBUG', False):
-                return {
-                    "MerchantRequestID": f"mock-req-{order_id}",
-                    "CheckoutRequestID": f"mock-chk-{order_id}",
-                    "ResponseCode": "0",
-                    "ResponseDescription": "Mocked Success",
-                    "CustomerMessage": "Mocked Success"
-                }
-            raise ValueError(
-                f"Mpesa STK push failed ({response.status_code}): {response.text}"
-            )
-
         try:
-            data = response.json()
-        except ValueError as exc:
-            raise ValueError(
-                f"Mpesa STK push response is not valid JSON: {response.text}"
-            ) from exc
+            access_token = MpesaService.get_access_token()
+            timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
+            
+            # Password: Base64(ShortCode + PassKey + Timestamp)
+            password = base64.b64encode(f"{settings.MPESA_SHORTCODE}{settings.MPESA_PASSKEY}{timestamp}".encode()).decode()
 
-        if data.get('ResponseCode') != '0':
+            phone = MpesaService.normalize_phone(phone)
+            rounded_amount = int(
+                Decimal(amount).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+            )
+            
+            payload = {
+                "BusinessShortCode": settings.MPESA_SHORTCODE,
+                "Password": password,
+                "Timestamp": timestamp,
+                "TransactionType": "CustomerPayBillOnline",
+                "Amount": rounded_amount,
+                "PartyA": phone,
+                "PartyB": settings.MPESA_SHORTCODE,
+                "PhoneNumber": phone,
+                "CallBackURL": settings.MPESA_CALLBACK_URL,
+                "AccountReference": order_id,
+                "TransactionDesc": f"Order {order_id}"
+            }
+
+            headers = {
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+            url = "https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest"
+            print(f"[MPESA-API] Initiating STK push. URL: {url}, Payload: {payload}")
+            response = requests.post(
+                url,
+                json=payload,
+                headers=headers,
+                timeout=MpesaService.REQUEST_TIMEOUT,
+            )
+            print(f"[MPESA-API] STK Push Response: Status Code = {response.status_code}, Body = {response.text}")
+
+            if response.status_code != 200:
+                if getattr(settings, 'DEBUG', False):
+                    print(f"[MPESA-API] STK Push HTTP error code {response.status_code}. Falling back to Mock response because DEBUG=True.")
+                    return {
+                        "MerchantRequestID": f"mock-req-{order_id}",
+                        "CheckoutRequestID": f"mock-chk-{order_id}",
+                        "ResponseCode": "0",
+                        "ResponseDescription": "Mocked Success",
+                        "CustomerMessage": "Mocked Success"
+                    }
+                raise ValueError(
+                    f"Mpesa STK push failed ({response.status_code}): {response.text}"
+                )
+
+            try:
+                data = response.json()
+            except ValueError as exc:
+                raise ValueError(
+                    f"Mpesa STK push response is not valid JSON: {response.text}"
+                ) from exc
+
+            if data.get('ResponseCode') != '0':
+                if getattr(settings, 'DEBUG', False):
+                    print(f"[MPESA-API] STK Push ResponseCode {data.get('ResponseCode')}. Falling back to Mock response because DEBUG=True.")
+                    return {
+                        "MerchantRequestID": f"mock-req-{order_id}",
+                        "CheckoutRequestID": f"mock-chk-{order_id}",
+                        "ResponseCode": "0",
+                        "ResponseDescription": "Mocked Success",
+                        "CustomerMessage": "Mocked Success"
+                    }
+                raise ValueError(f"Mpesa STK push was rejected: {data}")
+
+            return data
+
+        except Exception as e:
+            print(f"[MPESA-API] STK push execution failed with exception: {e}")
             if getattr(settings, 'DEBUG', False):
+                print(f"[MPESA-API] DEBUG is True, returning mock STK push response.")
                 return {
                     "MerchantRequestID": f"mock-req-{order_id}",
                     "CheckoutRequestID": f"mock-chk-{order_id}",
@@ -348,6 +377,4 @@ class MpesaService:
                     "ResponseDescription": "Mocked Success",
                     "CustomerMessage": "Mocked Success"
                 }
-            raise ValueError(f"Mpesa STK push was rejected: {data}")
-
-        return data
+            raise

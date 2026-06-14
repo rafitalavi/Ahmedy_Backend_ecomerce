@@ -102,7 +102,7 @@ def manage_ecommerce_notifications_and_tasks(sender, instance, created, **kwargs
                             recipient=courier_user,
                             notification_type='DELIVERY_TASK',
                             title="New Delivery Task Available",
-                            message=f"Pickup available at {instance.merchant.business_name} ({round(dist, 1)}km away).",
+                            message=f"Pickup available at {instance.merchant.shop_name} ({round(dist, 1)}km away).",
                             data={
                                 "task_id": str(task.id),
                                 "order_id": instance.order_id,

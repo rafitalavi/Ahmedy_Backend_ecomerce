@@ -88,4 +88,4 @@ class BusMerchantReview(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"Review for {self.merchant.business_name} by {self.customer.username}"
+        return f"Review for {self.merchant.shop_name} by {self.customer.email}"

@@ -673,7 +673,27 @@ class EditProfileAPIView(APIView):
 
         # If it's a CUSTOMER, only the base User update is needed.
 
+        # 3. Retrieve updated data to return in response
+        user_data = UserReadSerializer(user, context={'request': request}).data
+        profile_data = None
+
+        if user.role == User.RoleChoices.MERCHANT and hasattr(user, 'merchant_profile'):
+            profile_data = MerchantProfileReadSerializer(
+                user.merchant_profile, 
+                context={'request': request}
+            ).data
+
+        elif user.role == User.RoleChoices.DELIVERY and hasattr(user, 'delivery_profile'):
+            profile_data = DeliveryProfileReadSerializer(
+                user.delivery_profile, 
+                context={'request': request}
+            ).data
+
         return Response(
-            {"detail": "Profile updated successfully."},
+            {
+                "detail": "Profile updated successfully.",
+                "user": user_data,
+                "profile": profile_data
+            },
             status=status.HTTP_200_OK
         )

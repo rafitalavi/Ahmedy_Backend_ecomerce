@@ -6,7 +6,7 @@ from django.contrib.auth.hashers import make_password
 
 
 SIGNUP_CACHE_PREFIX = "customer_signup:"
-SIGNUP_EXPIRE_SECONDS = 10 * 60  # 10 minutes
+SIGNUP_EXPIRE_SECONDS = 10 * 60 
 
 
 def generate_verification_code():
@@ -57,7 +57,7 @@ def send_verification_email(email, code):
     )
     
 # ==============================
-# 🔥 PASSWORD RESET UTILITIES
+#  PASSWORD RESET UTILITIES
 # ==============================
 
 RESET_CACHE_PREFIX = "password_reset:"

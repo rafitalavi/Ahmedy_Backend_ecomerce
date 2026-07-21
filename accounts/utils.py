@@ -40,8 +40,6 @@ def prepare_signup_data(validated_data, role="CUSTOMER"):
         "password": make_password(password),
         "role": role,
     }
-
-
 def send_verification_email(email, code):
     subject = "Verify your email"
     message = f"Your verification code is: {code}\nThis code will expire in 10 minutes."
@@ -56,6 +54,7 @@ def send_verification_email(email, code):
         fail_silently=False,
     )
     
+
 # ==============================
 #  PASSWORD RESET UTILITIES
 # ==============================

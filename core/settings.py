@@ -38,7 +38,8 @@ MPESA_SHORTCODE = os.getenv('MPESA_SHORTCODE') or os.getenv('DARAJA_SHORTCODE')
 MPESA_PASSKEY = os.getenv('MPESA_PASSKEY') or os.getenv('DARAJA_PASSKEY')
 MPESA_CALLBACK_URL = os.getenv('MPESA_CALLBACK_URL', os.getenv('DARAJA_CALLBACK_URL', '')).strip()
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-@8i2pj872c1wr)^d2^!!-pbuuam#+q&$@tcjxxplm6zn=3(zz6'
+SECRET_KEY = os.getenv('SECRET_KEY')
+
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True

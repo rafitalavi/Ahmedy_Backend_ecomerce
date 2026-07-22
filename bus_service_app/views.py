@@ -160,6 +160,52 @@ class TripManagerAPIView(BusMerchantBaseView):
             status_code=status.HTTP_400_BAD_REQUEST
         )
 
+    def patch(self, request, pk):
+        if not self._check_merchant_permissions(request): 
+            return self.permission_denied_response()
+            
+        merchant = request.user.merchant_profile
+        trip = get_object_or_404(Trip, pk=pk, merchant=merchant)
+
+        if trip.status == 'COMPLETED':
+            return self.send_response(
+                success=False,
+                message="Cannot edit a completed trip.",
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        bus_id = request.data.get('bus')
+        if bus_id:
+            bus = Bus.objects.filter(id=bus_id, merchant=merchant).first()
+            if not bus:
+                return self.send_response(
+                    success=False, 
+                    message="Bus not found or unauthorized.", 
+                    status_code=status.HTTP_404_NOT_FOUND
+                )
+
+            if not bus.is_active:
+                return self.send_response(
+                    success=False, 
+                    message="Cannot update trip: The selected bus is currently inactive.", 
+                    status_code=status.HTTP_400_BAD_REQUEST
+                )
+
+        serializer = TripSerializer(trip, data=request.data, partial=True)
+        if serializer.is_valid():
+            serializer.save()
+            return self.send_response(
+                success=True,
+                message="Trip updated successfully",
+                data=serializer.data
+            )
+            
+        return self.send_response(
+            success=False, 
+            data=serializer.errors, 
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+
 class MerchantReviewManagerAPIView(BusMerchantBaseView):
     """Moderation for merchants"""
     def get(self, request, pk=None):

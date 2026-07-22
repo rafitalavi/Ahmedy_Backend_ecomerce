@@ -61,12 +61,12 @@ class AcceptDeliveryTaskView(BaseAPIView):
             return self.send_response(success=False, message="Task already taken.", status_code=400)
 
         with transaction.atomic():
-            # 1. Update Task
+          
             task.courier = request.user
             task.status = DeliveryTask.TaskStatus.ACCEPTED
             task.save() # This triggers the 'ACCEPTED' notification in signals.py
 
-            # 2. Update Linked Order
+          
             order = task.order
             if order:
                 order.status = 'ASSIGNED' # Or use your Choice enum
@@ -117,10 +117,10 @@ class DeliveryJobDetailView(BaseAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, task_id):
-        # Fetch the task
+
         task = get_object_or_404(DeliveryTask, task_id=task_id)
         
-        # Security: Optional - only allow the assigned courier or available tasks to be seen
+       
         if task.courier and task.courier != request.user:
             return self.send_response(
                 success=False, 
@@ -284,19 +284,17 @@ class MerchantActiveCouriersAPIView(APIView):
             
         merchant = user.merchant_profile
 
-        # 1. Get the ContentTypes for this merchant's order models
+   
         restaurant_order_type = ContentType.objects.get(app_label='orders', model='resturantorder')
         ecommerce_order_type = ContentType.objects.get(app_label='orders', model='ecommerceorder')
 
-        # 2. Query delivery tasks currently active for this merchant's orders
-        # We look for tasks where the status is ACCEPTED or PICKED_UP
+  
         active_tasks = DeliveryTask.objects.filter(
             status__in=[DeliveryTask.TaskStatus.ACCEPTED, DeliveryTask.TaskStatus.PICKED_UP],
             courier__isnull=False
         ).select_related('courier')
 
-        # 3. Filter tasks belonging to this specific merchant
-        # We filter across both potential order types using your existing fields
+      
         merchant_tasks = active_tasks.filter(
             # For Restaurant Orders
             (Q(content_type=restaurant_order_type) & Q(object_id__in=merchant.resturant_orders.values_list('id', flat=True))) |
